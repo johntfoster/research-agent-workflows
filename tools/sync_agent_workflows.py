@@ -51,7 +51,11 @@ def backup(root: Path, path: Path) -> None:
     if not path.exists() and not path.is_symlink():
         return
     if path.is_symlink():
-        raise ValueError(f'refusing to replace a symlink: {path.relative_to(root)}')
+        target = root / '.agent-runtime/workflow-backups/symlinks' / path.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.is_symlink():
+            target.symlink_to(path.readlink())
+        return
     key = digest(path) if path.is_dir() else hashlib.sha256(path.read_bytes()).hexdigest()
     target = root / '.agent-runtime/workflow-backups' / key / path.relative_to(root)
     if target.exists():
@@ -105,7 +109,9 @@ def sync(root: Path, check: bool) -> dict:
             mismatches.append(str(dest.relative_to(root)))
             if not check:
                 backup(root, dest)
-                if dest.exists():
+                if dest.is_symlink():
+                    dest.unlink()
+                elif dest.exists():
                     if dest.is_dir():
                         shutil.rmtree(dest)
                     else:

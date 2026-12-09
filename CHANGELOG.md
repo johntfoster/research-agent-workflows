@@ -1,3 +1,8 @@
+# v0.4.1 — legacy discovery-link migration
+
+- Preserve legacy skill symlinks in runtime backups and replace only the discovery
+  link, never its original skill source. Add a migration regression test.
+
 # v0.4.0 — collaboration checkpoints and uniform harness installation
 
 - Add scientific authority, author-correction regression, hypothesis-driven

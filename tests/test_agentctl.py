@@ -179,6 +179,19 @@ class AgentctlTests(unittest.TestCase):
         result = subprocess.run(["python3", str(script)], cwd=self.paper, capture_output=True)
         self.assertEqual(result.returncode, 2)
 
+    def test_sync_migrates_legacy_symlink_without_touching_its_source(self) -> None:
+        original = self.paper / "old-skill"
+        original.mkdir()
+        (original / "SKILL.md").write_text("original local copy")
+        dest = self.paper / ".codex/skills/scientific-authority-resolver"
+        dest.parent.mkdir(parents=True)
+        dest.symlink_to(original)
+        script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
+        result = subprocess.run(["python3", str(script)], cwd=self.paper, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(dest.is_symlink())
+        self.assertEqual((original / "SKILL.md").read_text(), "original local copy")
+
 
 if __name__ == "__main__":
     unittest.main()
