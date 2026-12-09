@@ -1,3 +1,12 @@
+# v0.4.0 — collaboration checkpoints and uniform harness installation
+
+- Add scientific authority, author-correction regression, hypothesis-driven
+  numerical troubleshooting, and review-cycle convergence skills.
+- Add conditional shared-policy routing while preserving local scientific authority.
+- Install and verify the complete shared catalog and managed instruction bridges
+  with a repeatable fresh-checkout command; preserve local skill overlays.
+- Use `.agents/skills` for Codex with `.codex/skills` compatibility copies.
+
 # Changelog
 
 ## 0.3.1 — 2026-09-21

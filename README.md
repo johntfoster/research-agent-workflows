@@ -61,3 +61,15 @@ explicit, disabled by default, and rejected while a manifest is frozen.
 Run `python3 -m pip install -r requirements-test.txt` then
 `python3 -m unittest discover -s tests -v` before releasing a core revision.
 Consumer repositories advance pins only through separate tested commits.
+
+## Uniform collaboration workflow (v0.4.0)
+
+The four collaboration checkpoints live in `AGENTS.shared.md`. They preserve
+project-specific scientific authority and do not expand task authorization.
+Consumers declare harness targets in `agent-profile.json`. After initializing
+the exact shared submodule, run `python3 .agent/shared/tools/sync_agent_workflows.py`
+from the consumer root; `--check` detects stale copies and instruction bridges.
+This installs every shared skill and non-shadowing local skill without environment
+provisioning. Changed existing copies are preserved under ignored
+`.agent-runtime/workflow-backups/`; unrelated third-party skills are retained.
+Generated copies must not be edited as their source of truth.

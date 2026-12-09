@@ -22,7 +22,7 @@ class AgentctlTests(unittest.TestCase):
         shutil.copytree(
             CORE,
             self.paper / ".agent" / "shared",
-            ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"),
+            ignore=shutil.ignore_patterns(".git", ".agent-runtime", "__pycache__", "*.pyc"),
         )
         (self.paper / "tools").mkdir()
         (self.paper / "tools" / "agentctl").symlink_to("../.agent/shared/tools/agentctl")
@@ -89,18 +89,18 @@ class AgentctlTests(unittest.TestCase):
     def test_activation_copies_routed_skill(self) -> None:
         result = self.run_tool("activate", "codex", "verify a citation")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.paper / ".codex/skills/latex-citation-verifier/SKILL.md").is_file())
-        self.assertFalse((self.paper / ".codex/skills/setup-moose-conda").exists())
+        self.assertTrue((self.paper / ".agents/skills/latex-citation-verifier/SKILL.md").is_file())
+        self.assertFalse((self.paper / ".agents/skills/setup-moose-conda").exists())
 
     def test_activation_installs_named_skill_and_profile(self) -> None:
         result = self.run_tool(
             "activate", "codex", "--skill", "commit", "--profile", "manuscript"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.paper / ".codex/skills/commit/SKILL.md").is_file())
-        self.assertTrue((self.paper / ".codex/skills/latex-derivation-auditor/SKILL.md").is_file())
-        self.assertTrue((self.paper / ".codex/skills/latex-manuscript-request-router/SKILL.md").is_file())
-        self.assertFalse((self.paper / ".codex/skills/setup-moose-conda").exists())
+        self.assertTrue((self.paper / ".agents/skills/commit/SKILL.md").is_file())
+        self.assertTrue((self.paper / ".agents/skills/latex-derivation-auditor/SKILL.md").is_file())
+        self.assertTrue((self.paper / ".agents/skills/latex-manuscript-request-router/SKILL.md").is_file())
+        self.assertFalse((self.paper / ".agents/skills/setup-moose-conda").exists())
 
     def test_activation_rejects_unknown_skill_and_profile(self) -> None:
         missing_skill = self.run_tool("activate", "codex", "--skill", "no-such-skill")
@@ -139,6 +139,45 @@ class AgentctlTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(Path(result.stdout.strip()), self.paper)
+
+    def test_collaboration_routes_and_uniform_sync(self) -> None:
+        for query, expected in [
+            ("resolve authority before resuming", "scientific-authority-resolver"),
+            ("author correction regression", "author-correction-regression-guard"),
+            ("numerical troubleshooting", "hypothesis-driven-numerical-troubleshooting"),
+            ("review churn", "review-cycle-convergence-controller"),
+        ]:
+            result = self.run_tool("route", query, "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["skills"][0]["name"], expected)
+        script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
+        def sync(*args):
+            return subprocess.run(["python3", str(script), *args], cwd=self.paper, text=True, capture_output=True)
+        self.assertEqual(sync("--check").returncode, 1)
+        result = sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("# Paper instructions", (self.paper / "AGENTS.md").read_text())
+        self.assertEqual(sync("--check").returncode, 0)
+        self.assertEqual(json.loads(sync().stdout)["updated"], [])
+        altered = self.paper / ".agents/skills/scientific-authority-resolver/SKILL.md"
+        altered.write_text("local changed copy")
+        self.assertEqual(sync("--check").returncode, 1)
+        self.assertEqual(sync().returncode, 0)
+        backups = list((self.paper / ".agent-runtime/workflow-backups").rglob("SKILL.md"))
+        self.assertTrue(any(x.read_text() == "local changed copy" for x in backups))
+        self.assertEqual(sync("--check").returncode, 0)
+
+    def test_sync_preserves_unrelated_skills_and_rejects_broken_bridges(self) -> None:
+        script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
+        unrelated = self.paper / ".agents/skills/private-tool/SKILL.md"
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_text("keep local tool")
+        result = subprocess.run(["python3", str(script)], cwd=self.paper, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(unrelated.read_text(), "keep local tool")
+        (self.paper / "CLAUDE.md").write_text("<!-- shared-research-workflow:start -->")
+        result = subprocess.run(["python3", str(script)], cwd=self.paper, capture_output=True)
+        self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":
