@@ -77,8 +77,9 @@ python3 .agent/shared/tools/preprint_site/refresh_anchors.py --check
 python3 .agent/shared/tools/preprint_site/build_site.py          # stdlib only; CI runs it
 ```
 
-With `"exact_line_breaks": true` (LuaLaTeX papers) body paragraphs keep the
-PDF's exact line breaks and hyphenations on wide screens (v0.6.0).
+With `"exact_line_breaks": true` (LuaLaTeX papers) body paragraphs, list
+items, the abstract and captions keep the PDF's exact line breaks and
+hyphenations on wide screens (v0.6.0).
 
 For writing and review, `watch.py` serves a live preview (v0.7.0) that
 re-renders after each PDF build, so the reviewed page always follows the PDF

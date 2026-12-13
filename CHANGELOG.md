@@ -1,4 +1,4 @@
-# v0.7.0 — live preview with Ask
+# v0.7.0 — live preview with Ask; lists, abstract, captions and broken formulas line for line
 
 - Add `tools/preprint_site/watch.py`: a local live preview of the HTML preprint
   for writing and review. It re-renders from the PDF build (aux, bbl, line
@@ -29,6 +29,25 @@
   output byte for byte. `build_site.py`: `--manuscript`.
 - Tests: `tests/test_preview.py` (source lookup, inbox and hook, hold expiry,
   server injection and endpoints).
+- `texbreaks.py` also sets list items, the abstract and float captions line
+  for line, each at the measure TeX used (width, left offset, size and
+  leading as CSS variables on the block; `manuscript.js` aligns the offset
+  with the text block). `texbreaks.lua` reports a list item's label and
+  `\labelsep` (shown in place of the browser's marker in PDF-lines mode) and
+  the `\itemindent` of list paragraphs (the abstract's first-line indent).
+- A line break inside inline math no longer forces the paragraph to reflow:
+  the formula's source is split after the outer-level relation or binary
+  operator that ends the line (named by the recorded last glyph, chosen by
+  glyph count when several match; otherwise the paragraph still reflows). A
+  hidden-in-PDF-mode spacer keeps the operator's space when the text reflows.
+- `manuscript.js` measures a line by its text and formula boxes, not by
+  MathJax's visually hidden MathML copy, which reached past the visible
+  formula and made `fit()` tighten and shrink lines that already fitted.
+- Clearer reflow reasons: "not in an HTML text block" (headings, title,
+  tables, bibliography) and "measure varies within the paragraph". Tests for
+  captions, list items, the abstract, formula splits and a LuaLaTeX capture
+  of a list label, a quotation indent and a forced break inside math.
+
 
 # v0.6.0 — PDF line breaks in the HTML preprint
 
