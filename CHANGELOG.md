@@ -1,3 +1,21 @@
+# v0.6.0 — PDF line breaks in the HTML preprint
+
+- Add opt-in exact line breaking (`"exact_line_breaks": true` in a paper's
+  `site/site.json`, LuaLaTeX papers). `texbreaks.lua` records every line TeX
+  sets while the renderer re-runs the paper's unedited source; the run's text
+  is checked against the published PDF line by line. `texbreaks.py` aligns
+  the lines with the rendered HTML (inline math as one token, hyphenations
+  and explicit dashes handled, inline tags reopened across lines) and wraps
+  each line of a body paragraph in a span. Paragraphs that cannot be matched
+  exactly are left to reflow and counted.
+- The stylesheet shows those lines justified in Latin Modern Roman 10 at the
+  PDF's size, leading and measure when the window is wide enough, with TeX's
+  interword shrink; `manuscript.js` fits the rare overfull line and offers a
+  PDF/reflow toggle. Latin Modern fonts are vendored under the GUST Font
+  License.
+- Tests for alignment, hyphenation, dashes, inline math, display-split
+  paragraphs, reflow fallbacks and (with LuaLaTeX) a real capture. 43 tests pass.
+
 # v0.5.0 — HTML preprint companion site
 
 - Add `tools/preprint_site/`: tex4ht manuscript rendering with PDF equation

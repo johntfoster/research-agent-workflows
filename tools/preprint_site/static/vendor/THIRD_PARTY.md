@@ -1,6 +1,7 @@
 # Vendored third-party files
 
-These files are redistributed unmodified (except the MathJax file name) under
+These files, and the fonts in `../fonts/`, are redistributed unmodified
+(except the MathJax file name) under
 their own licenses; the Apache-2.0 grant of this repository does not apply to
 them.
 
@@ -10,6 +11,7 @@ them.
 | `highlight.min.js` | highlight.js 11.10.0, common-languages build | BSD-3-Clause | https://github.com/highlightjs/highlight.js |
 | `hljs-github.min.css` | highlight.js 11.10.0 `github` theme | BSD-3-Clause | https://github.com/highlightjs/highlight.js |
 | `marked.min.js` | marked 12.0.2 | MIT | https://github.com/markedjs/marked |
+| `../fonts/lmroman10-{regular,italic,bold,bolditalic}.otf` | Latin Modern Roman 10, version 2.004, unmodified | GUST Font License 1.0 (LPPL 1.3c), text in `../fonts/GUST-FONT-LICENSE.TXT`; see `../fonts/README-Latin-Modern.TXT` | https://www.gust.org.pl/projects/e-foundry/latin-modern |
 
 ## highlight.js — BSD 3-Clause License
 

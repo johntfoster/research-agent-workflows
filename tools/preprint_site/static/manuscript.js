@@ -1,4 +1,80 @@
 // Margin notes and the inspector panel for the manuscript page.
+
+// PDF line breaks: when paragraphs carry the PDF's lines and the window fits the
+// PDF measure, show them line for line; a header button switches to reflow.
+(function () {
+  if (!document.querySelector("p.tex-lines")) return;
+  const KEY = "preprint-site.line-breaks";
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;width:var(--tex-textwidth)";
+  document.body.append(probe);
+  const measure = probe.getBoundingClientRect().width;
+  probe.remove();
+  const links = document.querySelector("header.paper-head .links");
+  const button = document.createElement("button");
+  button.className = "linebreaks";
+  links && links.append(button);
+  // A line that is still wider than the measure (TeX also compresses glyphs
+  // slightly through microtype) is tightened: first its spaces, then its
+  // letters by at most 2 %.
+  function fit() {
+    if (!document.body.classList.contains("pdf-lines")) return;
+    for (const line of document.querySelectorAll("p.tex-lines .tl")) {
+      line.style.wordSpacing = line.style.letterSpacing = "";
+      line.querySelectorAll("mjx-container[style]").forEach(m => { m.style.fontSize = ""; });
+      const box = line.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const excess = range.getBoundingClientRect().right - box.right;
+      if (excess <= 0.5) continue;
+      const text = line.textContent;
+      const spaces = (text.trim().match(/\s+/g) || []).length;
+      const fontPx = parseFloat(getComputedStyle(line).fontSize);
+      const wordCut = Math.min(excess / Math.max(spaces, 1), 0.06 * fontPx);
+      line.style.wordSpacing = `calc(-0.111em - ${wordCut.toFixed(2)}px)`;
+      const left = excess - wordCut * spaces;
+      if (left > 0.5) {
+        const letters = text.replace(/\s/g, "").length || 1;
+        line.style.letterSpacing = `-${Math.min(left / letters, 0.02 * fontPx).toFixed(3)}px`;
+      }
+      // MathJax may set inline math a little wider than TeX: scale it by at most 5 %.
+      const still = range.getBoundingClientRect().right - box.right;
+      const maths = line.querySelectorAll("mjx-container");
+      if (still > 0.5 && maths.length) {
+        const mathW = [...maths].reduce((w, m) => w + m.getBoundingClientRect().width, 0);
+        const scale = Math.max(0.95, 1 - still / mathW);
+        maths.forEach(m => { m.style.fontSize = `${(scale * 100).toFixed(1)}%`; });
+      }
+    }
+  }
+  function apply() {
+    const fits = document.documentElement.clientWidth >= measure + 48;
+    const wanted = localStorage.getItem(KEY) !== "reflow";
+    document.body.classList.toggle("pdf-lines", fits && wanted);
+    if (!(fits && wanted)) {
+      for (const line of document.querySelectorAll("p.tex-lines .tl[style]")) {
+        line.style.wordSpacing = line.style.letterSpacing = "";
+      }
+      document.querySelectorAll("p.tex-lines mjx-container[style]").forEach(m => { m.style.fontSize = ""; });
+    }
+    button.hidden = !fits;
+    button.textContent = wanted ? "Line breaks: as in the PDF (switch to reflow)"
+                                : "Line breaks: reflowed (switch to the PDF's)";
+    fit();
+  }
+  button.onclick = () => {
+    localStorage.setItem(KEY, localStorage.getItem(KEY) === "reflow" ? "pdf" : "reflow");
+    apply();
+  };
+  window.addEventListener("resize", apply);
+  apply();
+  // Fit once the fonts are in and MathJax has typeset the inline math.
+  const typeset = () => (window.MathJax && MathJax.startup && MathJax.startup.promise) || Promise.resolve();
+  window.addEventListener("load", () => {
+    Promise.all([document.fonts.ready, typeset()]).then(fit);
+  });
+})();
+
 (async function () {
   const base = document.body.dataset.base || ".";
   const [anchors, repro, derivations, siteInfo] = await Promise.all([

@@ -224,3 +224,30 @@ article .thebibliography p { text-align: left; hyphens: manual; }
   text-transform: uppercase; color: var(--muted); margin-bottom: .1rem; }
 .eqpop mjx-container[display="true"] { display: inline-block !important; margin: .3rem 0 !important;
   overflow: visible !important; min-width: 0 !important; padding: 0 !important; }
+
+/* ---------- PDF line breaks (render with exact_line_breaks) ----------
+   Body paragraphs whose lines were captured from the PDF carry
+   <p class="... tex-lines"> with one <span class="tl"> per PDF line. With
+   body.pdf-lines (set by manuscript.js when the window fits the PDF measure)
+   each span is one justified line in the PDF's font, size and measure;
+   otherwise the spans are inline and the text reflows. */
+@font-face { font-family: "LM Roman 10"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("fonts/lmroman10-regular.otf") format("opentype"); }
+@font-face { font-family: "LM Roman 10"; font-style: italic; font-weight: 400; font-display: swap;
+  src: url("fonts/lmroman10-italic.otf") format("opentype"); }
+@font-face { font-family: "LM Roman 10"; font-style: normal; font-weight: 700; font-display: swap;
+  src: url("fonts/lmroman10-bold.otf") format("opentype"); }
+@font-face { font-family: "LM Roman 10"; font-style: italic; font-weight: 700; font-display: swap;
+  src: url("fonts/lmroman10-bolditalic.otf") format("opentype"); }
+.hy { display: none; }
+body.pdf-lines { --text-w: var(--tex-textwidth); }
+body.pdf-lines article { font-family: "LM Roman 10", var(--serif);
+  font-size: var(--tex-size); line-height: var(--tex-baseline); }
+body.pdf-lines article p { margin-bottom: 0; }   /* TeX's \parskip is 0 */
+body.pdf-lines article p.tex-lines { text-indent: 0; hyphens: manual; -webkit-hyphens: manual; }
+body.pdf-lines article p.tex-lines .tl { display: block; white-space: nowrap;
+  text-align: justify; text-align-last: justify;
+  word-spacing: -0.111em; }   /* TeX's interword shrink; justification stretches back */
+body.pdf-lines article p.tex-lines .tl.last { text-align-last: left; }
+body.pdf-lines article p.tex-lines .hy { display: inline; }
+header.paper-head .links button.linebreaks { all: unset; cursor: pointer; color: var(--accent); }

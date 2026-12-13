@@ -306,6 +306,13 @@ def main() -> int:
         unresolved = body.count("??")
         body, doi_links = link_dois(body, bib_dois((ROOT / CONFIG["bib"]).read_text() if (ROOT / CONFIG["bib"]).exists() else ""))
 
+    line_breaks = None
+    if CONFIG["exact_line_breaks"]:
+        import texbreaks
+        paragraphs, check = texbreaks.capture(ROOT, CONFIG["main_tex"], BUILD, CONFIG["pdf_engine"])
+        body, stats, typography = texbreaks.apply(body, paragraphs)
+        line_breaks = {"check_against_pdf": check, **stats, "typography": typography}
+
     (OUT / "body.html").write_text(body)
     shutil.copy2(BUILD / f"{MAIN}.pdf", OUT / "main.pdf")
     defs = (ROOT / CONFIG["macros_tex"]).read_text() if (ROOT / CONFIG["macros_tex"]).exists() else ""
@@ -324,12 +331,24 @@ def main() -> int:
         ).hexdigest(),
         "tex_errors": errors,
         "unresolved_references": unresolved,
+        "line_breaks": line_breaks,
     }
     (OUT / "meta.json").write_text(json.dumps(meta, indent=1) + "\n")
     nblocks = body.count('class="eqblock"')
     print(f"wrote {OUT.relative_to(ROOT)}: {len(body)} bytes, {len(figures)} figures, "
           f"{nblocks} equation blocks, {len(errors)} TeX errors, "
           f"{unresolved} unresolved references, {doi_links} DOI links")
+    if line_breaks:
+        chk = line_breaks["check_against_pdf"]
+        same = ("identical to the published PDF" if chk.get("identical") else
+                f"{chk.get('differing_lines', '?')} lines differ from the published PDF"
+                if chk.get("compared") else "not compared with the PDF (pdftotext missing)")
+        print(f"line breaks: {line_breaks['paragraphs']} of {line_breaks['body_paragraphs_in_html']} "
+              f"body paragraphs set line for line ({line_breaks['lines']} lines); capture {same}; "
+              f"left to reflow: {line_breaks['skipped']}")
+        if chk.get("compared") and not chk.get("identical"):
+            print("warning: the capture run does not reproduce the published PDF; rebuild the PDF "
+                  "from the same sources first", file=sys.stderr)
     return 0
 
 

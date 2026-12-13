@@ -77,6 +77,9 @@ python3 .agent/shared/tools/preprint_site/refresh_anchors.py --check
 python3 .agent/shared/tools/preprint_site/build_site.py          # stdlib only; CI runs it
 ```
 
+With `"exact_line_breaks": true` (LuaLaTeX papers) body paragraphs keep the
+PDF's exact line breaks and hyphenations on wide screens (v0.6.0).
+
 A paper's `pages.yml` passes the last command as `build-argv` to
 `research-site.yml`. The `preprint-companion-site` skill documents the data
 files, the update routine and new-paper setup. Vendored MathJax, highlight.js

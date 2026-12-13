@@ -21,6 +21,16 @@ Commands below abbreviate `python3 .agent/shared/tools/preprint_site/` as `T/`.
   numbers identical to the PDF, justified text, title/authors/affiliations from
   `\title`/`\author`/`\affil`, bibliography with a doi.org link for every entry
   that has a `doi` field.
+- **PDF line breaks** (opt-in, LuaLaTeX papers, `"exact_line_breaks": true`).
+  Body paragraphs break exactly where the PDF breaks them, hyphenations
+  included, in Latin Modern at the PDF's size, leading and text width,
+  justified. The renderer re-runs the paper's own source with
+  `texbreaks.lua` (a `post_linebreak_filter` that records every line; the
+  source is not edited) and checks that run's text against the published PDF
+  line by line. The site shows the PDF's lines when the window fits the
+  measure, reflows below it, and offers a toggle. Paragraphs that cannot be
+  matched exactly (a line break inside inline math, text that differs from
+  the HTML, non-body text such as lists, captions and the abstract) reflow.
 - **Equation popups.** Hovering an equation reference for 1 s (or focusing it
   with the keyboard) shows that equation in a popup; clicking still jumps to
   it. The popup copies the rendered display, so it always matches.
@@ -47,7 +57,8 @@ Shared tools (`.agent/shared/tools/preprint_site/`; change them here, never copy
 | `render_manuscript.py` | tex4ht → `site/manuscript/{body.html,meta.json,fig/,main.pdf}`; run locally, output committed |
 | `refresh_anchors.py` | relocates code anchors by `anchor_text`; `--check` fails on drift |
 | `build_site.py` | assembles the site (stdlib Python; CI runs it); fails on a missing derivation anchor or label |
-| `static/` | `style.css`, `manuscript.js` (popups, notes, inspector), `viewer.js`, `example.js`, vendored MathJax 3.2.2, highlight.js 11.10.0, marked 12.0.2 (`static/vendor/THIRD_PARTY.md`) |
+| `texbreaks.lua`, `texbreaks.py` | line capture during a LuaLaTeX run, and alignment of the captured lines with the HTML |
+| `static/` | `style.css`, `manuscript.js` (popups, notes, inspector, PDF-line fitting), `viewer.js`, `example.js`, vendored MathJax 3.2.2, highlight.js 11.10.0, marked 12.0.2, Latin Modern Roman 10 fonts (`static/vendor/THIRD_PARTY.md`) |
 
 The paper's `.github/workflows/pages.yml` calls `research-site.yml` with
 `build-argv: '["python3", ".agent/shared/tools/preprint_site/build_site.py"]'`
@@ -57,7 +68,7 @@ Per-repository data (curated):
 
 | Path | Contents |
 | --- | --- |
-| `site/site.json` | repository URL, brand, `main_tex`, `macros_tex`, `bib`, `build_dir`, preamble lines tex4ht cannot take (`html_drop_preamble_lines`), `equation_label_prefix`, `anchor_label_prefixes` (labels that get element ids; default sec/fig/tab/app), `code` (name, note label, description, dirs, suffixes, exclude, extra files), `examples_dir`, examples page text, output dir |
+| `site/site.json` | repository URL, brand, `main_tex`, `macros_tex`, `bib`, `build_dir`, preamble lines tex4ht cannot take (`html_drop_preamble_lines`), `equation_label_prefix`, `exact_line_breaks` and `pdf_engine` (default `lualatex`), `anchor_label_prefixes` (labels that get element ids; default sec/fig/tab/app), `code` (name, note label, description, dirs, suffixes, exclude, extra files), `examples_dir`, examples page text, output dir |
 | `site/static/` (optional) | overlay copied over the shared assets, e.g. extra CSS |
 | `site/data/equation-anchors.json` | `equations`: label → implementations `{file, line, line_end, object, method, role, confidence, anchor_text}` |
 | `site/data/derivation-checks.json` | `scripts`: `{script, title, run, writes, summary, checks: [{name, anchor_text, labels, confidence, statement}]}` |
@@ -74,6 +85,11 @@ Per-repository data (curated):
    numbered displays. Figures are rasterized from the build PDFs named in
    `\includegraphics`. Add a verified DOI to the bibliography rather than
    editing HTML.
+   - With `exact_line_breaks`, the renderer also prints how many body
+     paragraphs are set line for line and whether the capture is identical
+     to the published PDF. It must be identical: a difference means the PDF
+     was not rebuilt from the same sources. The capture uses the same
+     `build/` auxiliary files, so build the PDF first.
    - If another session has uncommitted manuscript edits, render in a clean
      worktree (`git worktree add --detach <dir> HEAD`, copy in only the files
      being published, symlink the figure directories under `build/`) and copy
@@ -104,6 +120,12 @@ line (recorded by the script); a derivation anchor's is a substring. For a
      resolving its number with the latex-equation-resolver skill and keeping
      every bracket pair on one line.
    - **Popups and notes** with a probe script and screenshots.
+   - **PDF lines** (when enabled): in a window wider than the measure, every
+     non-final `.tl` line must reach the right margin and no line may extend
+     past it by more than a few pixels (compare each span's box with a
+     `Range` over its contents after `document.fonts.ready` and MathJax's
+     `startup.promise`). Compare a screenshot with the same passage of the
+     PDF (`pdftocairo -png -f N -l N`).
 
    Headless snap Chromium cannot read hidden directories or write `/tmp`, so
    build into `$HOME/snap/chromium/common/<name>` with `--output`, and use

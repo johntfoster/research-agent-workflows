@@ -33,6 +33,8 @@ DEFAULTS = {
     "build_dir": "build",
     "html_drop_preamble_lines": [],
     "equation_label_prefix": "eq:",
+    "exact_line_breaks": False,
+    "pdf_engine": "lualatex",
     "anchor_label_prefixes": ["sec:", "fig:", "tab:", "app:"],
     "code": {"name": "Implementation", "label": "CODE",
              "description": "the implementing source at the line that evaluates the equation",

@@ -262,8 +262,13 @@ def main() -> int:
         code_description=CODE["description"], rev_short=rev[:10], title=html.escape(meta["title"]),
         author=byline(meta), affiliations=affiliation_list(meta),
         body=(SITE / "manuscript" / "body.html").read_text().replace('src="fig/', 'src="manuscript/fig/'))
+    typo = (meta.get("line_breaks") or {}).get("typography") or {}
+    body_attrs = ""
+    if typo:
+        body_attrs = (f'style="--tex-textwidth:{typo["textwidth_pt"]}pt;--tex-size:{typo["font_size_pt"]}pt;'
+                      f'--tex-baseline:{typo["baselineskip_pt"]}pt"')
     (out / "index.html").write_text(page(meta["title"], body, base=".", current="Manuscript",
-                                         extra_head=mathjax,
+                                         extra_head=mathjax, attrs=body_attrs,
                                          scripts='<script src="static/manuscript.js"></script>'))
 
     # Code viewer.
