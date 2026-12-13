@@ -80,6 +80,18 @@ python3 .agent/shared/tools/preprint_site/build_site.py          # stdlib only; 
 With `"exact_line_breaks": true` (LuaLaTeX papers) body paragraphs keep the
 PDF's exact line breaks and hyphenations on wide screens (v0.6.0).
 
+For writing and review, `watch.py` serves a live preview (v0.7.0) that
+re-renders after each PDF build, so the reviewed page always follows the PDF
+that will be submitted; open it in VS Code's Simple Browser. It rebuilds per
+unit of work rather than per save (`--request`, `--hold`/`--release`, settle,
+cap, cooldown, no rebuild without an open page). Selecting text there and
+pressing Ask queues the question with its TeX source lines for the agent
+(`ask_inbox.py`; a Claude Code prompt hook delivers it automatically).
+
+```sh
+python3 .agent/shared/tools/preprint_site/watch.py               # then Simple Browser: Show
+```
+
 A paper's `pages.yml` passes the last command as `build-argv` to
 `research-site.yml`. The `preprint-companion-site` skill documents the data
 files, the update routine and new-paper setup. Vendored MathJax, highlight.js

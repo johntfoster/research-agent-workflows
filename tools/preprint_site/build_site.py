@@ -206,14 +206,17 @@ MANUSCRIPT_BODY = """<div class="page">
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--output", default=str(ROOT / CONFIG["output"]))
+    ap.add_argument("--manuscript", default=str(SITE / "manuscript"),
+                    help="rendered manuscript directory (default site/manuscript)")
     args = ap.parse_args()
     out = Path(args.output)
+    manuscript = Path(args.manuscript)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
     rev = revision()
-    meta = json.loads((SITE / "manuscript" / "meta.json").read_text())
+    meta = json.loads((manuscript / "meta.json").read_text())
     anchors = load_anchors(meta)
     examples = load_examples()
     derivations = load_derivations(meta)
@@ -221,7 +224,7 @@ def main() -> int:
     shutil.copytree(STATIC, out / "static")
     if (SITE / "static").is_dir():   # paper-specific overlay (extra CSS, assets)
         shutil.copytree(SITE / "static", out / "static", dirs_exist_ok=True)
-    shutil.copytree(SITE / "manuscript", out / "manuscript")
+    shutil.copytree(manuscript, out / "manuscript")
     (out / "data").mkdir()
     (out / ".nojekyll").write_text("")
 
@@ -261,7 +264,7 @@ def main() -> int:
         reproduce_link='<a href="reproduce/index.html">Reproduce every figure</a>' if HAS_EXAMPLES else "",
         code_description=CODE["description"], rev_short=rev[:10], title=html.escape(meta["title"]),
         author=byline(meta), affiliations=affiliation_list(meta),
-        body=(SITE / "manuscript" / "body.html").read_text().replace('src="fig/', 'src="manuscript/fig/'))
+        body=(manuscript / "body.html").read_text().replace('src="fig/', 'src="manuscript/fig/'))
     typo = (meta.get("line_breaks") or {}).get("typography") or {}
     body_attrs = ""
     if typo:

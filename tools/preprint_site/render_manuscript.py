@@ -24,6 +24,8 @@ import html
 import json
 import re
 import shutil
+import concurrent.futures
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -249,7 +251,49 @@ def postprocess(raw: str, title: str) -> str:
     return body
 
 
+# htlatex's own driver line: load tex4ht with the given config, then read the file.
+HTLATEX_PREFIX = '\\makeatletter\\def\\HCode{\\futurelet\\HCode\\HChar}\\def\\HChar{\\ifx"\\HCode\\def\\HCode"##1"{\\Link##1}\\expandafter\\HCode\\else\\expandafter\\Link\\fi}\\def\\Link#1.a.b.c.{\\g@addto@macro\\@documentclasshook{\\RequirePackage[#1,html]{tex4ht}}\\let\\HCode\\documentstyle\\def\\documentstyle{\\let\\documentstyle\\HCode\\expandafter\\def\\csname tex4ht\\endcsname{#1,html}\\def\\HCode####1{\\documentstyle[tex4ht,}\\@ifnextchar[{\\HCode}{\\documentstyle[tex4ht]}}}\\makeatother\\HCode '
+
+
+def htlatex(stage: Path, passes: int) -> subprocess.CompletedProcess:
+    """What htlatex does (LaTeX passes, then tex4ht and t4ht), with a choice of pass count.
+
+    One pass is enough when the stage still holds the previous run's cross-reference files."""
+    driver = HTLATEX_PREFIX + "html.cfg.a.b.c.\\input main.tex"
+    out = ""
+    for _ in range(passes):
+        run = subprocess.run(["latex", "-interaction=nonstopmode", driver], cwd=stage,
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        out += run.stdout
+    for cmd in (["tex4ht", "-f/main.tex", "-cunihtf", "-utf8"], ["t4ht", "-f/main.tex"]):
+        run = subprocess.run(cmd, cwd=stage, capture_output=True, text=True)
+        out += run.stdout
+    return subprocess.CompletedProcess(["htlatex"], 0, out, "")
+
+
 def main() -> int:
+    global OUT
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--output", default=str(OUT),
+                    help="directory for body.html, meta.json, fig/ and main.pdf "
+                         "(default site/manuscript; the watcher uses a preview directory)")
+    ap.add_argument("--stage", help="keep the tex4ht working directory here between runs (the watcher "
+                    "uses this so a quick run can reuse the previous cross-references)")
+    ap.add_argument("--passes", type=int, default=3, choices=(1, 2, 3),
+                    help="LaTeX passes before tex4ht (default 3, as htlatex; the watcher uses 1 once "
+                         "a staged run exists)")
+    ap.add_argument("--timings", action="store_true", help="print how long each step took")
+    args = ap.parse_args()
+    OUT = Path(args.output).resolve()
+    import time
+    clock = [time.monotonic()]
+
+    def lap(what: str) -> None:
+        now = time.monotonic()
+        if args.timings:
+            print(f"  {what}: {now - clock[0]:.1f} s", file=sys.stderr)
+        clock[0] = now
     for need in (AUX, BBL):
         if not need.exists():
             print(f"missing {need.relative_to(ROOT)}; build the PDF first", file=sys.stderr)
@@ -265,10 +309,20 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "fig").mkdir(exist_ok=True)
     figures: list = []
-    with tempfile.TemporaryDirectory() as tmp:
+    # The line-break capture reads only the PDF build, so it runs while tex4ht works.
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    pending_capture = None
+    if CONFIG["exact_line_breaks"]:
+        import texbreaks
+        pending_capture = pool.submit(texbreaks.capture, ROOT, CONFIG["main_tex"], BUILD,
+                                      CONFIG["pdf_engine"])
+    with (contextlib.nullcontext(args.stage) if args.stage else tempfile.TemporaryDirectory()) as tmp:
         stage = Path(tmp)
-        (stage / "fig").mkdir()
-        (stage / "sections").mkdir()
+        stage.mkdir(parents=True, exist_ok=True)
+        (stage / "fig").mkdir(exist_ok=True)
+        (stage / "sections").mkdir(exist_ok=True)
+        if (stage / "main.html").exists():
+            (stage / "main.html").unlink()
         if (ROOT / CONFIG["macros_tex"]).exists():
             shutil.copy(ROOT / CONFIG["macros_tex"], stage / f"{MACROS}.tex")
         shutil.copy(BBL, stage / "main.bbl")
@@ -293,10 +347,9 @@ def main() -> int:
             wrapper = wrapper.replace("\\begin{document}", inject + "\\begin{document}", 1)
         (stage / "main.tex").write_text(wrapper)
         (stage / "html.cfg").write_text(CFG)
-        log = subprocess.run(
-            ["htlatex", "main.tex", "html.cfg", " -cunihtf -utf8", "", "-interaction=nonstopmode"],
-            cwd=stage, capture_output=True, text=True,
-        )
+        lap("staged sources")
+        log = htlatex(stage, args.passes)
+        lap(f"tex4ht ({args.passes} LaTeX pass{'es' if args.passes > 1 else ''})")
         html_file = stage / "main.html"
         if not html_file.exists():
             print(log.stdout[-4000:], file=sys.stderr)
@@ -307,9 +360,9 @@ def main() -> int:
         body, doi_links = link_dois(body, bib_dois((ROOT / CONFIG["bib"]).read_text() if (ROOT / CONFIG["bib"]).exists() else ""))
 
     line_breaks = None
-    if CONFIG["exact_line_breaks"]:
-        import texbreaks
-        paragraphs, check = texbreaks.capture(ROOT, CONFIG["main_tex"], BUILD, CONFIG["pdf_engine"])
+    if pending_capture is not None:
+        paragraphs, check = pending_capture.result()
+        lap("line-break capture (beyond tex4ht)")
         body, stats, typography = texbreaks.apply(body, paragraphs)
         line_breaks = {"check_against_pdf": check, **stats, "typography": typography}
 
@@ -335,7 +388,7 @@ def main() -> int:
     }
     (OUT / "meta.json").write_text(json.dumps(meta, indent=1) + "\n")
     nblocks = body.count('class="eqblock"')
-    print(f"wrote {OUT.relative_to(ROOT)}: {len(body)} bytes, {len(figures)} figures, "
+    print(f"wrote {OUT}: {len(body)} bytes, {len(figures)} figures, "
           f"{nblocks} equation blocks, {len(errors)} TeX errors, "
           f"{unresolved} unresolved references, {doi_links} DOI links")
     if line_breaks:

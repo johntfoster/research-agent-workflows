@@ -132,7 +132,11 @@
         "html preprint",
         "margin note",
         "equation popup",
-        "site.json"
+        "site.json",
+        "live preview",
+        "html preview",
+        "preview question",
+        "ask_inbox"
       ],
       "skills": [
         "preprint-companion-site"

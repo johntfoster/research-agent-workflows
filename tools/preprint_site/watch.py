@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Live preview of the HTML preprint: rebuild it whenever the PDF build changes.
+
+The preview follows the PDF that will be submitted. The watcher never typesets
+the manuscript on its own initiative; it waits for the PDF build (LaTeX Workshop
+on save, latexmk -pvc, or the editor's build command) to finish, then renders the
+HTML from that build's aux, bbl and line breaks. With --build-pdf it runs
+latexmk itself when a source file is saved.
+
+    python3 .agent/shared/tools/preprint_site/watch.py            # from the paper root
+    then, in VS Code: Command Palette -> "Simple Browser: Show" -> http://127.0.0.1:8765/
+
+When it rebuilds (see watch_loop): after a unit of work, not after every save.
+The PDF build is the end of a unit - LaTeX Workshop's build on save for a
+person, one PDF build after a batch of edits for an agent - and an agent can
+also call `watch.py --request`, or wrap a multi-file edit in `--hold` ...
+`--release`. Changes that keep arriving are settled (--settle), capped
+(--max-wait) and spaced (--cooldown, at least twice the last build); an
+unchanged manuscript is not re-rendered; with no preview page open the preview
+is only marked out of date; builds run at low CPU priority.
+
+The page reloads itself after every rebuild and keeps its scroll position. A
+badge in the corner shows the state (waiting, on hold, out of date, building,
+updated) or the build error; the last good preview stays up when a build fails.
+
+Selecting text in the preview shows an "Ask" button: the question, the selected
+passage and its TeX source location go to .agent-runtime/preview/questions.jsonl
+and a ready-made prompt is copied to the clipboard. See ask_inbox.py for how an
+agent receives them.
+
+Everything is written under .agent-runtime/preview/ (or --dir); site/manuscript,
+the published render, is never touched. Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import difflib
+import fcntl
+import hashlib
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from siteconfig import CONFIG, ROOT, SITE, TOOLS  # noqa: E402
+
+PREVIEW_ASSETS = TOOLS / "preview"
+INJECT = ('<link rel="stylesheet" href="/__preview/preview.css">'
+          '<script src="/__preview/preview.js" defer></script>')
+
+
+def default_dir() -> Path:
+    return ROOT / ".agent-runtime" / "preview"
+
+
+# ---------------------------------------------------------------- watching
+
+def snapshot(paths) -> dict:
+    out = {}
+    for p in paths:
+        try:
+            out[str(p)] = p.stat().st_mtime_ns
+        except FileNotFoundError:
+            out[str(p)] = None
+    return out
+
+
+def walk(dirs, suffixes=None) -> list[Path]:
+    files = []
+    for d in dirs:
+        d = Path(d)
+        if d.is_file():
+            files.append(d)
+            continue
+        if not d.is_dir():
+            continue
+        for p in d.rglob("*"):
+            if p.is_file() and not any(part.startswith(".") for part in p.relative_to(d).parts):
+                if suffixes is None or p.suffix in suffixes:
+                    files.append(p)
+    return files
+
+
+def tex_sources() -> list[Path]:
+    """The main file, every file it inputs, the bibliography and the macros."""
+    import render_manuscript as rm
+    main = ROOT / CONFIG["main_tex"]
+    files = [main]
+    try:
+        files += [ROOT / f"{name}.tex" for name in rm.active_sections(main.read_text())]
+    except Exception:  # noqa: BLE001 - a half-saved main file must not stop the watcher
+        pass
+    for key in ("bib", "macros_tex"):
+        if CONFIG.get(key):
+            files.append(ROOT / CONFIG[key])
+    return files
+
+
+def site_inputs() -> list[Path]:
+    """Files that change the site but not the manuscript render."""
+    dirs = [SITE / "site.json", SITE / "data", SITE / "static", TOOLS / "static",
+            TOOLS / "build_site.py"]
+    if CONFIG.get("examples_dir"):
+        dirs.append(ROOT / CONFIG["examples_dir"])
+    return walk(dirs)
+
+
+# ---------------------------------------------------------------- building
+
+HOLD_EXPIRY = 600          # seconds after which a forgotten hold file is ignored
+
+
+def hold_file(out: Path) -> Path:
+    return out / "hold"
+
+
+def request_file(out: Path) -> Path:
+    return out / "rebuild-request"
+
+
+def hold_active(out: Path) -> bool:
+    try:
+        return time.time() - hold_file(out).stat().st_mtime < HOLD_EXPIRY
+    except FileNotFoundError:
+        return False
+
+
+def render_inputs_key(build_dir: Path, main: str) -> str:
+    """Everything the manuscript render reads. Same key, same render: skip it."""
+    h = hashlib.sha256()
+    files = tex_sources() + [build_dir / f"{main}.aux", build_dir / f"{main}.bbl"]
+    files += [TOOLS / n for n in ("render_manuscript.py", "texbreaks.py", "texbreaks.lua", "siteconfig.py")]
+    files.append(SITE / "site.json")
+    for p in files:
+        h.update(str(p).encode())
+        try:
+            h.update(p.read_bytes())
+        except FileNotFoundError:
+            h.update(b"-")
+    return h.hexdigest()
+
+
+class Builder:
+    def __init__(self, out: Path, build_pdf: bool):
+        self.out = out
+        self.build_pdf = build_pdf
+        self.build_dir = ROOT / CONFIG["build_dir"]
+        self.main = Path(CONFIG["main_tex"]).stem
+        self.state = {"version": 0, "status": "starting", "message": "", "when": ""}
+        self.cond = threading.Condition()
+        self.lock = threading.Lock()
+        self.clients = 0
+        self.requested = threading.Event()
+        self.last_duration = 0.0
+        self.last_finish = self.last_finish_wall = 0.0
+        key = out / "render-key"
+        self.render_key = key.read_text().strip() if key.exists() and (out / "manuscript" / "body.html").exists() else ""
+        self.nice = ["nice", "-n", "10"] if shutil.which("nice") else []
+
+    def publish(self, status: str, message: str = "", bump: bool = False) -> None:
+        with self.cond:
+            if not bump and self.state["status"] == status and self.state["message"] == message:
+                return
+            self.state = {"version": self.state["version"] + (1 if bump else 0),
+                          "status": status, "message": message,
+                          "when": dt.datetime.now().strftime("%H:%M:%S")}
+            self.cond.notify_all()
+        print(f"[{self.state['when']}] {status}{': ' + message if message else ''}", flush=True)
+
+    def run(self, cmd: list[str], what: str):
+        env = {**os.environ, "PREPRINT_SITE_ROOT": str(ROOT)}
+        res = subprocess.run(self.nice + cmd, cwd=ROOT, env=env, capture_output=True, text=True)
+        if res.returncode != 0:
+            tail = (res.stderr or res.stdout).strip().splitlines()[-12:]
+            raise RuntimeError(f"{what} failed:\n" + "\n".join(tail))
+        return res
+
+    def pdf(self) -> None:
+        engine = CONFIG.get("pdf_engine", "lualatex")
+        self.run(["latexmk", f"-{engine}", f"-outdir={CONFIG['build_dir']}",
+                  "-interaction=nonstopmode", "-halt-on-error", CONFIG["main_tex"]], "latexmk")
+
+    def render(self) -> str:
+        manuscript = self.out / "manuscript"
+        stage = self.out / "stage"
+        # The first render in a fresh stage needs htlatex's three passes; later ones
+        # reuse the stage's cross-references and need one.
+        passes = "1" if (stage / "main.xref").exists() else "3"
+        res = self.run([sys.executable, str(TOOLS / "render_manuscript.py"), "--output", str(manuscript),
+                        "--stage", str(stage), "--passes", passes], "HTML render")
+        return " ".join(l for l in res.stdout.splitlines() if l.startswith("line breaks"))[:200]
+
+    def site(self) -> None:
+        new = self.out / "site.new"
+        shutil.rmtree(new, ignore_errors=True)
+        manuscript = self.out / "manuscript"
+        if not (manuscript / "body.html").exists():
+            manuscript = SITE / "manuscript"   # site edits before the first render
+        self.run([sys.executable, str(TOOLS / "build_site.py"), "--manuscript", str(manuscript),
+                  "--output", str(new)], "site build")
+        live, old = self.out / "site", self.out / "site.old"
+        shutil.rmtree(old, ignore_errors=True)
+        if live.exists():
+            live.rename(old)
+        new.rename(live)
+        shutil.rmtree(old, ignore_errors=True)
+
+    def rebuild(self, pdf: bool, render: bool, site: bool = True) -> None:
+        with self.lock:
+            t0 = time.monotonic()
+            try:
+                if pdf:
+                    self.publish("building", "PDF (latexmk)")
+                    self.pdf()
+                note = ""
+                if render:
+                    key = render_inputs_key(self.build_dir, self.main)
+                    if key == self.render_key:
+                        render, note = False, "manuscript unchanged, render skipped"
+                    else:
+                        self.publish("building", "HTML from the PDF build")
+                        note = self.render()
+                        self.render_key = key
+                        (self.out / "render-key").write_text(key + "\n")
+                if not (render or site or not (self.out / "site").exists()):
+                    self.publish("updated", note or "nothing to do")
+                    return
+                self.publish("building", "site")
+                self.site()
+                self.last_duration = time.monotonic() - t0
+                self.publish("updated", f"{self.last_duration:.0f} s" + (f" — {note}" if note else ""),
+                             bump=True)
+            except Exception as exc:  # noqa: BLE001 - report and keep serving the last good site
+                self.publish("error", str(exc))
+                if not isinstance(exc, RuntimeError):
+                    traceback.print_exc()
+            finally:
+                self.last_finish, self.last_finish_wall = time.monotonic(), time.time()
+
+
+def watch_loop(builder: Builder, opts) -> None:
+    """Decide when to rebuild: after a unit of work, not after every save.
+
+    A unit of work ends when the PDF build finishes (people: LaTeX Workshop on
+    save; agents: one PDF build after a batch of edits), or when an agent asks
+    with `watch.py --request`. Saves alone rebuild only with --build-pdf, and
+    then only after a quiet period. Rules, in order:
+      hold     an agent's hold file pauses everything (expires after 10 min)
+      lazy     with no preview page open, the preview is only marked out of date
+      request  an explicit request builds at once
+      settle   otherwise wait until changes stop for --settle seconds,
+               but never longer than --max-wait after the first change
+      cooldown and leave at least max(--cooldown, 2 x last build) between builds
+    """
+    out = builder.out
+    pdf_files = [builder.build_dir / f"{builder.main}.pdf"]
+    seen_pdf = snapshot(pdf_files)
+    seen_src = snapshot(tex_sources())
+    seen_site = snapshot(site_inputs())
+    seen_req = snapshot([request_file(out)])
+    pending = {"pdf": False, "render": False, "site": False}
+    first_change = last_change = 0.0
+    while True:
+        time.sleep(opts.interval)
+        now = time.monotonic()
+        now_pdf, now_src, now_site = snapshot(pdf_files), snapshot(tex_sources()), snapshot(site_inputs())
+        now_req = snapshot([request_file(out)])
+        changed = False
+        if now_pdf != seen_pdf and all(now_pdf.values()):
+            pending["render"] = pending["site"] = changed = True
+        if now_src != seen_src and builder.build_pdf:
+            pending["pdf"] = pending["render"] = pending["site"] = changed = True
+        if now_site != seen_site:
+            pending["site"] = changed = True
+        if now_req != seen_req and all(now_req.values()):
+            builder.requested.set()
+        seen_pdf, seen_src, seen_site, seen_req = now_pdf, now_src, now_site, now_req
+        if changed:
+            first_change = first_change or now
+            last_change = now
+        requested = builder.requested.is_set()
+        if requested:
+            pending["render"] = pending["site"] = True
+        if not any(pending.values()):
+            continue
+
+        if hold_active(out):
+            builder.publish("held", "an agent is mid-edit (hold file); rebuild when it is released")
+            continue
+        if builder.clients == 0 and not opts.eager:
+            builder.publish("stale", "out of date; rebuilds when a preview page is open")
+            continue
+        if not requested:
+            quiet = now - last_change >= opts.settle
+            overdue = first_change and now - first_change >= opts.max_wait
+            if not (quiet or overdue):
+                builder.publish("waiting", "changes still arriving")
+                continue
+            cooldown = max(opts.cooldown, min(2 * builder.last_duration, opts.max_wait / 2))
+            left = cooldown - (now - builder.last_finish)
+            if builder.last_finish and left > 0:
+                at = dt.datetime.fromtimestamp(round(builder.last_finish_wall + cooldown)).strftime("%H:%M:%S")
+                builder.publish("waiting", f"cooldown, next rebuild at {at}")
+                continue
+
+        job = dict(pending)
+        pending = {k: False for k in pending}
+        first_change = 0.0
+        builder.requested.clear()
+        builder.rebuild(pdf=job["pdf"], render=job["render"], site=job["site"])
+        seen_pdf = snapshot(pdf_files)    # our own latexmk run is not a new change
+        seen_src = snapshot(tex_sources())
+
+
+# ---------------------------------------------------------------- asking
+
+WORD = re.compile(r"(?<!\\)\b[A-Za-z][A-Za-z'’]+")
+
+
+def source_words() -> list[tuple[str, str, int]]:
+    words = []
+    for path in tex_sources():
+        if path.suffix != ".tex" or not path.exists():
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            code = line.split("%")[0] if not line.lstrip().startswith("%") else ""
+            for m in WORD.finditer(code):
+                words.append((m.group(0).lower(), rel, n))
+    return words
+
+
+def locate(text: str) -> dict | None:
+    """Find the selected passage in the TeX sources by its longest run of matching words."""
+    plain = re.sub(r"\\\(.*?\\\)|\\\[.*?\\\]", " ", text, flags=re.S)
+    want = [w.lower() for w in WORD.findall(plain)]
+    if len(want) < 2:
+        return None
+    have = source_words()
+    keys = [w for w, _, _ in have]
+    sm = difflib.SequenceMatcher(None, keys, want, autojunk=False)
+    m = sm.find_longest_match(0, len(keys), 0, len(want))
+    if m.size < min(3, len(want)):
+        return None
+    first, last = have[m.a], have[m.a + m.size - 1]
+    lines = [first[2], last[2]] if first[1] == last[1] else [first[2], first[2]]
+    return {"file": first[1], "lines": lines, "matched_words": m.size, "selected_words": len(want)}
+
+
+def make_prompt(q: dict) -> str:
+    where = []
+    if q.get("source"):
+        s = q["source"]
+        span = f"{s['lines'][0]}" if s["lines"][0] == s["lines"][1] else f"{s['lines'][0]}-{s['lines'][1]}"
+        where.append(f"{s['file']}:{span}")
+    if q.get("section"):
+        where.append(f"section \"{q['section']}\"")
+    if q.get("equation"):
+        where.append(f"after equation {q['equation']}")
+    head = "About this passage of the manuscript" + (f" ({', '.join(where)})" if where else "")
+    quoted = "\n".join("> " + l for l in q["text"].strip().splitlines())
+    ask = q.get("question", "").strip() or "Explain this passage."
+    return f"{head}:\n\n{quoted}\n\n{ask}\n"
+
+
+def record_question(out: Path, payload: dict) -> dict:
+    q = {
+        "id": uuid.uuid4().hex[:8],
+        "time": dt.datetime.now().isoformat(timespec="seconds"),
+        "status": "new",
+        "text": str(payload.get("text", ""))[:4000],
+        "question": str(payload.get("question", ""))[:2000],
+        "section": str(payload.get("section", ""))[:200],
+        "equation": str(payload.get("equation", ""))[:200],
+        "page": str(payload.get("page", ""))[:200],
+    }
+    q["source"] = locate(q["text"])
+    q["prompt"] = make_prompt(q)
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "questions.jsonl").open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)      # ask_inbox.py rewrites the file under the same lock
+        fh.write(json.dumps(q) + "\n")
+    return q
+
+
+# ---------------------------------------------------------------- serving
+
+def make_handler(builder: Builder, out: Path):
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(out / "site"), **kw)
+
+        def log_message(self, fmt, *args):  # quiet
+            pass
+
+        def end_headers(self):
+            self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path == "/__events":
+                return self.events()
+            if path.startswith("/__preview/"):
+                f = PREVIEW_ASSETS / Path(path).name
+                return self.file(f) if f.is_file() else self.send_error(404)
+            if path == "/__state":
+                return self.json(builder.state)
+            if not (out / "site").exists():
+                page = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Preview</title></head>"
+                        "<body style='font:15px system-ui;margin:3em'><p>Building the first preview "
+                        "from the PDF build; this page reloads when it is ready.</p></body></html>")
+                return self.send_bytes(page.replace("</body>", INJECT + "</body>").encode(),
+                                       "text/html; charset=utf-8")
+            target = Path(self.translate_path(path))
+            if target.is_dir():
+                target = target / "index.html"
+            if target.suffix == ".html" and target.is_file():
+                html = target.read_text(errors="replace")
+                html = html.replace("</body>", INJECT + "</body>", 1) if "</body>" in html else html + INJECT
+                return self.send_bytes(html.encode(), "text/html; charset=utf-8")
+            return super().do_GET()
+
+        def do_POST(self):
+            if self.path == "/__rebuild":
+                builder.requested.set()
+                return self.json({"queued": True})
+            if self.path != "/__ask":
+                return self.send_error(404)
+            size = int(self.headers.get("Content-Length", 0))
+            if size > 64_000:
+                return self.send_error(413)
+            try:
+                payload = json.loads(self.rfile.read(size) or b"{}")
+            except json.JSONDecodeError:
+                return self.send_error(400)
+            q = record_question(out, payload)
+            print(f"[{q['time'][11:]}] question {q['id']} queued"
+                  + (f" ({q['source']['file']}:{q['source']['lines'][0]})" if q["source"] else ""), flush=True)
+            return self.json(q)
+
+        def file(self, f: Path):
+            ctype = {".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
+            return self.send_bytes(f.read_bytes(), ctype + "; charset=utf-8")
+
+        def json(self, obj):
+            return self.send_bytes(json.dumps(obj).encode(), "application/json")
+
+        def send_bytes(self, data: bytes, ctype: str):
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def events(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            last = None
+            with builder.cond:
+                builder.clients += 1
+            try:
+                while True:
+                    with builder.cond:
+                        if builder.state == last:
+                            builder.cond.wait(timeout=15)
+                        state = dict(builder.state)
+                    if state == last:
+                        self.wfile.write(b": keep-alive\n\n")
+                    else:
+                        self.wfile.write(f"data: {json.dumps(state)}\n\n".encode())
+                        last = state
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            finally:
+                with builder.cond:
+                    builder.clients -= 1
+
+    return Handler
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1", help="interface to serve on (default local only)")
+    ap.add_argument("--dir", default=str(default_dir()), help="preview working directory")
+    ap.add_argument("--build-pdf", action="store_true",
+                    help="run latexmk when a source file is saved (otherwise wait for the editor's build)")
+    ap.add_argument("--interval", type=float, default=1.0, help="seconds between checks")
+    ap.add_argument("--settle", type=float, default=1.5, help="quiet seconds before rebuilding")
+    ap.add_argument("--max-wait", type=float, default=120,
+                    help="rebuild at the latest this many seconds after the first change, even if "
+                         "changes keep arriving (default 120)")
+    ap.add_argument("--cooldown", type=float, default=10,
+                    help="least seconds between rebuilds; the watcher uses twice the last build's "
+                         "duration when that is longer, up to half of --max-wait (default 10)")
+    ap.add_argument("--eager", action="store_true",
+                    help="rebuild even when no preview page is open")
+    ap.add_argument("--once", action="store_true", help="build the preview once and exit (no server)")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--request", action="store_true",
+                      help="ask a running watcher to rebuild now (end of a unit of work), then exit")
+    mode.add_argument("--hold", action="store_true",
+                      help="pause rebuilds while a multi-file edit is in progress, then exit "
+                           f"(expires after {HOLD_EXPIRY // 60} min; renew by running it again)")
+    mode.add_argument("--release", action="store_true",
+                      help="end a --hold and rebuild if anything changed, then exit")
+    args = ap.parse_args()
+
+    out = Path(args.dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if args.hold:
+        hold_file(out).write_text(dt.datetime.now().isoformat(timespec="seconds") + "\n")
+        print(f"preview rebuilds paused ({hold_file(out)}); run --release when the edit is done")
+        return 0
+    if args.release or args.request:
+        hold_file(out).unlink(missing_ok=True)
+        request_file(out).write_text(dt.datetime.now().isoformat(timespec="seconds") + "\n")
+        print("preview rebuild requested" + (" and hold released" if args.release else ""))
+        return 0
+    builder = Builder(out, args.build_pdf)
+    pdf = builder.build_dir / f"{builder.main}.pdf"
+    if not pdf.exists() and not args.build_pdf:
+        print(f"no {pdf.relative_to(ROOT)} yet: build the PDF (or pass --build-pdf)", file=sys.stderr)
+    if args.once:
+        builder.rebuild(pdf=args.build_pdf and not pdf.exists(), render=pdf.exists() or args.build_pdf)
+        return 0 if builder.state["status"] == "updated" else 1
+    threading.Thread(target=builder.rebuild, daemon=True,
+                     kwargs={"pdf": args.build_pdf and not pdf.exists(),
+                             "render": pdf.exists() or args.build_pdf}).start()
+
+    hold_file(out).unlink(missing_ok=True)        # a hold from an earlier session is stale
+    threading.Thread(target=watch_loop, args=(builder, args), daemon=True).start()
+    server = None
+    for port in range(args.port, args.port + 20):     # the next free port if this one is taken
+        try:
+            server = http.server.ThreadingHTTPServer((args.host, port), make_handler(builder, out))
+            break
+        except OSError:
+            continue
+    if server is None:
+        print(f"no free port in {args.port}-{args.port + 19}", file=sys.stderr)
+        return 1
+    server.daemon_threads = True
+    url = f"http://{args.host}:{port}/"
+    (out / "url").write_text(url + "\n")
+    print(f"preview: {url}\n  VS Code: Command Palette -> \"Simple Browser: Show\" -> {url}\n"
+          f"  questions from the page: {out / 'questions.jsonl'} "
+          f"(python3 {os.path.relpath(Path(__file__).with_name('ask_inbox.py'), ROOT)} to read them)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

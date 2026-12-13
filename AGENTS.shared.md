@@ -33,6 +33,20 @@ extra edits, reviews, simulations, or permission requests. Read the named
 - Repeated review rounds or fixes that introduce replacement findings:
   `review-cycle-convergence-controller`, alongside the local acceptance rule.
 
+## Live HTML preview
+
+When a preview watcher runs (`tools/preprint_site/watch.py`; its address is in
+`.agent-runtime/preview/url`), it rebuilds from the PDF build, so rebuild once
+per logical unit of work, not after every file save:
+
+- Finish a coherent set of manuscript edits, then build the PDF once.
+- For edits that need no PDF build (site data, examples, code anchors), run
+  `python3 .agent/shared/tools/preprint_site/watch.py --request` when done.
+- Wrap a multi-step change that spans several builds in `watch.py --hold` and
+  `watch.py --release`.
+- When the user refers to a question asked from the preview, read it with
+  `python3 .agent/shared/tools/preprint_site/ask_inbox.py`.
+
 Initialize the exact submodule and run
 `python3 .agent/shared/tools/sync_agent_workflows.py` in a fresh checkout.
 Use `--check` to verify installed shared skill bytes and instruction bridges.

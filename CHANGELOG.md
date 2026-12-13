@@ -1,3 +1,35 @@
+# v0.7.0 — live preview with Ask
+
+- Add `tools/preprint_site/watch.py`: a local live preview of the HTML preprint
+  for writing and review. It re-renders from the PDF build (aux, bbl, line
+  capture checked against the PDF), so the reviewed page follows the submitted
+  PDF; it writes only under `.agent-runtime/preview/` and never touches the
+  published `site/manuscript/`. Pages reload after each rebuild and keep their
+  scroll position; a badge shows the build state or error, and the last good
+  preview stays up when a build fails. Stdlib only; falls back to the next free
+  port and records the address in `.agent-runtime/preview/url`.
+- Rebuild per unit of work, not per save: a finished PDF build, an explicit
+  `watch.py --request`, or site-data changes trigger it; source saves only with
+  `--build-pdf`. `--hold`/`--release` pause and resume (holds expire after
+  10 min); bursts are settled (`--settle`) and capped (`--max-wait`); builds are
+  spaced by a cooldown of at least twice the last build; with no preview page
+  open the preview is only marked out of date; an unchanged render input skips
+  the render; builds run under `nice`. `AGENTS.shared.md` and
+  `latex-workshop-recompile` now ask agents to build once per unit of work.
+- Ask: select text in the preview, type a question, and it is queued in
+  `.agent-runtime/preview/questions.jsonl` with the passage (formulas as TeX,
+  line-break hyphens removed), its TeX source lines, section and preceding
+  equation; a ready prompt is copied to the clipboard. `ask_inbox.py` hands
+  questions to any agent; `--hook` delivers them through a Claude Code
+  `UserPromptSubmit` hook.
+- `render_manuscript.py`: `--output`, `--stage` (kept tex4ht working
+  directory), `--passes` (one pass reuses the stage's cross-references; about
+  15 s instead of 45 s here) and `--timings`; the line capture now runs
+  alongside tex4ht. Three passes stay the default and reproduce the previous
+  output byte for byte. `build_site.py`: `--manuscript`.
+- Tests: `tests/test_preview.py` (source lookup, inbox and hook, hold expiry,
+  server injection and endpoints).
+
 # v0.6.0 — PDF line breaks in the HTML preprint
 
 - Add opt-in exact line breaking (`"exact_line_breaks": true` in a paper's

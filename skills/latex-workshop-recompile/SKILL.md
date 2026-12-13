@@ -36,10 +36,16 @@ description: Recompile LaTeX manuscripts with the repository's configured recipe
    runtime exclusion after a fresh checkout rather than assuming it is tracked.
    If editor reload or manual refresh is still needed and cannot be performed
    through the available tools, report that remaining step explicitly.
-6. For equation-number, citation, aux, or cross-reference validation, build at
+6. Build once per logical unit of work, not after each file save: an agent
+   making several related edits builds when the set is complete. A running
+   HTML preview watcher (`.agent-runtime/preview/url` exists) re-renders after
+   each PDF build, so per-file builds cost a preview rebuild each. Wrap a
+   change that needs several intermediate builds in
+   `python3 .agent/shared/tools/preprint_site/watch.py --hold` and `--release`.
+7. For equation-number, citation, aux, or cross-reference validation, build at
    least twice or follow the workspace recipe when it already includes multiple
    passes and bibliography.
-7. Report the build path, root file, and only the actionable diagnostics. Report
+8. Report the build path, root file, and only the actionable diagnostics. Report
    preview-refresh status only when preview synchronization is relevant.
 
 ## Fallback Notes

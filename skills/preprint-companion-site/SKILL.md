@@ -58,6 +58,7 @@ Shared tools (`.agent/shared/tools/preprint_site/`; change them here, never copy
 | `refresh_anchors.py` | relocates code anchors by `anchor_text`; `--check` fails on drift |
 | `build_site.py` | assembles the site (stdlib Python; CI runs it); fails on a missing derivation anchor or label |
 | `texbreaks.lua`, `texbreaks.py` | line capture during a LuaLaTeX run, and alignment of the captured lines with the HTML |
+| `watch.py`, `preview/`, `ask_inbox.py` | live preview for writing and review (see below); local only, never deployed |
 | `static/` | `style.css`, `manuscript.js` (popups, notes, inspector, PDF-line fitting), `viewer.js`, `example.js`, vendored MathJax 3.2.2, highlight.js 11.10.0, marked 12.0.2, Latin Modern Roman 10 fonts (`static/vendor/THIRD_PARTY.md`) |
 
 The paper's `.github/workflows/pages.yml` calls `research-site.yml` with
@@ -75,6 +76,41 @@ Per-repository data (curated):
 | `examples/<id>/example.json`, `README.md`, `inputs/` | one reproduction recipe per verified example |
 | `examples/SETUP.md` | building the implementation |
 | `SITE_GOAL.md` | the site's durable goal and honest per-example status |
+
+## Live preview while writing
+
+`python3 .agent/shared/tools/preprint_site/watch.py` (from the paper root)
+serves the HTML preprint at `http://127.0.0.1:8765/` (the next free port if
+taken; the address is written to `.agent-runtime/preview/url`). In VS Code:
+Command Palette → "Simple Browser: Show" → that address. The preview follows
+the PDF build, so what is reviewed is what will be submitted: equation numbers
+come from that build's aux, and the line capture is checked against its PDF.
+It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
+
+- Rebuild trigger: a finished PDF build (LaTeX Workshop on save, or the agent's
+  one build per unit of work), `watch.py --request`, or site-data changes.
+  Source saves alone trigger nothing unless `--build-pdf` is given.
+- Rate rules: `--hold`/`--release` pause and resume (a hold expires after
+  10 min); changes still arriving are settled (`--settle`, 1.5 s) but capped
+  (`--max-wait`, 120 s); builds are spaced by `--cooldown` (at least 10 s,
+  else twice the last build, at most half of `--max-wait`); an explicit request
+  skips settling and cooldown; with no preview page open the preview is only
+  marked out of date (`--eager` overrides); an unchanged render input
+  (sources, aux, bbl, render tools, `site.json`) skips the render; builds run
+  under `nice`.
+- Speed: the first render uses htlatex's three passes in a kept stage
+  (`.agent-runtime/preview/stage`); later renders use one pass (about 15 s
+  here) and the line capture runs alongside tex4ht. A one-pass render can
+  differ from a three-pass one in tex4ht table cell spans; published renders
+  always use three passes.
+- Ask: selecting text shows an Ask button. The question, the passage (formulas
+  as TeX, line-break hyphens removed), its TeX source lines, section and
+  preceding equation go to `.agent-runtime/preview/questions.jsonl`, and a
+  ready prompt is copied to the clipboard. Agents read new questions with
+  `ask_inbox.py` (`--peek`, `--all`, `--json`). In Claude Code, a
+  `UserPromptSubmit` hook running `ask_inbox.py --hook` adds them to the next
+  message; install it in the paper's local `.claude/settings.json`:
+  `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.agent/shared/tools/preprint_site/ask_inbox.py\" --hook", "timeout": 10}]}]}}`.
 
 ## Routine update (after manuscript or code changes)
 
