@@ -22,15 +22,18 @@ Commands below abbreviate `python3 .agent/shared/tools/preprint_site/` as `T/`.
   `\title`/`\author`/`\affil`, bibliography with a doi.org link for every entry
   that has a `doi` field.
 - **PDF line breaks** (opt-in, LuaLaTeX papers, `"exact_line_breaks": true`).
-  Body paragraphs break exactly where the PDF breaks them, hyphenations
-  included, in Latin Modern at the PDF's size, leading and text width,
-  justified. The renderer re-runs the paper's own source with
+  Body paragraphs, list items, the abstract and float captions break exactly
+  where the PDF breaks them, hyphenations included, in Latin Modern at the
+  PDF's size, leading and measure (each block with its own width and left
+  offset), justified. The renderer re-runs the paper's own source with
   `texbreaks.lua` (a `post_linebreak_filter` that records every line; the
   source is not edited) and checks that run's text against the published PDF
-  line by line. The site shows the PDF's lines when the window fits the
-  measure, reflows below it, and offers a toggle. Paragraphs that cannot be
-  matched exactly (a line break inside inline math, text that differs from
-  the HTML, non-body text such as lists, captions and the abstract) reflow.
+  line by line. A formula that TeX broke across lines is split in the HTML at
+  TeX's operator when the glyph counts identify it. The site shows the PDF's
+  lines when the window fits the measure, reflows below it, and offers a
+  toggle. Paragraphs that cannot be matched exactly (text that differs from
+  the HTML, an unidentified break inside inline math) reflow; headings, the
+  title block, tables and the bibliography are not set line for line.
 - **Equation popups.** Hovering an equation reference for 1 s (or focusing it
   with the keyboard) shows that equation in a popup; clicking still jumps to
   it. The popup copies the rendered display, so it always matches.

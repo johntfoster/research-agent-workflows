@@ -11,7 +11,10 @@
 --     "size": sp, "baselineskip": sp}, ...]}
 -- "text" has words separated by single spaces; inline math is the marker
 -- U+27E8 m U+27E9. "hyphen" is set when the line ends at a discretionary
--- (automatic or explicit hyphen); its text then ends with "-".
+-- (automatic or explicit hyphen); its text then ends with "-". A list item's
+-- label (in LaTeX's \@labels box, which opens the first line) is reported as
+-- "label": {"text", "sep" (\labelsep, sp)} and left out of "text"; the box's
+-- width (\itemindent) is "indent".
 
 local out_path = os.getenv("TEXBREAKS_OUT")
 if not out_path then return end
@@ -93,7 +96,9 @@ end
 local function walk(head, buf, state, line_end_disc)
   for n in node.traverse(head) do
     local id = n.id
-    if id == MATH then
+    if n == state.skip then
+      -- the list label, recorded separately
+    elseif id == MATH then
       if n.subtype == 0 then
         state.math, state.mglyphs, state.mlast = true, 0, nil
         buf[#buf + 1] = "\u{27E8}m\u{27E9}"
@@ -156,6 +161,29 @@ end
 
 local state = {math = false}
 
+-- The box that LaTeX's \item puts at the start of a list paragraph's first
+-- line (\@labels): \hskip\itemindent \hskip-\labelwidth \hskip-\labelsep
+-- \hbox to\labelwidth{label} \hskip\labelsep, so its width is \itemindent.
+-- Returns the box and whether it holds a label; a box without glyphs (an empty
+-- label, as in quotation and the abstract) only indents the line.
+local function item_box(head)
+  for n in node.traverse(head) do
+    local id = n.id
+    if id == HLIST then
+      if n.subtype == INDENT or not n.head then return nil end
+      if count_glyphs(n.head) == 0 then return n, false end
+      for m in node.traverse(n.head) do
+        if m.id == GLYPH or m.id == HLIST or m.id == VLIST then break end
+        if (m.id == GLUE and m.width < 0) or (m.id == KERN and m.kern < 0) then return n, true end
+      end
+      return nil
+    elseif id == GLYPH or id == VLIST or id == MATH or id == DISC or id == node.id("rule") then
+      return nil
+    end
+  end
+  return nil
+end
+
 local function record(head, groupcode)
   local lines = {}
   state.math = false
@@ -183,6 +211,20 @@ local function record(head, groupcode)
     state.mglyphs, state.mlast = 0, nil
     if first_is_end then state.math = true end
     state.size = nil
+    local box, has_label = nil, false
+    if #lines == 0 then box, has_label = item_box(line.head) end
+    state.skip = box
+    if box then indent = math.max(box.width, 0) end
+    local label = "null"
+    if has_label then
+      local lbuf, saved = {}, state.size
+      walk(state.skip.head, lbuf, {math = false}, nil)
+      local sep = 0
+      for m in node.traverse_id(GLUE, box.head) do sep = m.width end   -- the last: \labelsep
+      label = string.format('{"text":%s,"sep":%d}',
+                            jstr((table.concat(lbuf):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))), sep)
+      state.size = saved
+    end
     walk(line.head, buf, state, hyphen and endnode or nil)
     local math_head, math_tail = "null", "null"
     if starts_in_math then
@@ -195,9 +237,9 @@ local function record(head, groupcode)
     end
     local text = table.concat(buf):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
     lines[#lines + 1] = string.format(
-      '{"text":%s,"width":%d,"shift":%d,"indent":%d,"hyphen":%s,"math_split":%s,"last":%s,"starts_in_math":%s,"math_head":%s,"math_tail":%s,"size":%d,"baselineskip":%d}',
+      '{"text":%s,"width":%d,"shift":%d,"indent":%d,"hyphen":%s,"math_split":%s,"last":%s,"starts_in_math":%s,"math_head":%s,"math_tail":%s,"label":%s,"size":%d,"baselineskip":%d}',
       jstr(text), line.width, line.shift, indent, tostring(hyphen), tostring(state.math),
-      tostring(last), tostring(starts_in_math), math_head, math_tail, state.size or 0,
+      tostring(last), tostring(starts_in_math), math_head, math_tail, label, state.size or 0,
       tex.baselineskip.width)
   end
   if #lines > 0 then

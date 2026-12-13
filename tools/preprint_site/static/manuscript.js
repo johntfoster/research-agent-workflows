@@ -3,7 +3,7 @@
 // PDF line breaks: when paragraphs carry the PDF's lines and the window fits the
 // PDF measure, show them line for line; a header button switches to reflow.
 (function () {
-  if (!document.querySelector("p.tex-lines")) return;
+  if (!document.querySelector(".tex-lines")) return;
   const KEY = "preprint-site.line-breaks";
   const probe = document.createElement("div");
   probe.style.cssText = "position:absolute;visibility:hidden;width:var(--tex-textwidth)";
@@ -17,17 +17,58 @@
   // A line that is still wider than the measure (TeX also compresses glyphs
   // slightly through microtype) is tightened: first its spaces, then its
   // letters by at most 2 %.
+  // Blocks with their own measure (list items, the abstract, captions) start
+  // --tl-x from the left edge of the text block, as in the PDF.
+  function place() {
+    const article = document.querySelector("article");
+    if (!article) return;
+    const cs = getComputedStyle(article);
+    const left = article.getBoundingClientRect().left + parseFloat(cs.paddingLeft) +
+                 parseFloat(cs.borderLeftWidth);
+    const blocks = [...document.querySelectorAll(".tex-lines.tl-measure")];
+    blocks.forEach(el => el.style.removeProperty("--tl-dx"));
+    for (const el of blocks) {
+      const x = parseFloat(el.style.getPropertyValue("--tl-x")) * 96 / 72 || 0;
+      const dx = left + x - el.getBoundingClientRect().left;
+      el.style.setProperty("--tl-dx", `${dx.toFixed(2)}px`);
+    }
+  }
+  // The right edge of what a line shows, and its text outside formulas.
+  // MathJax keeps a visually hidden MathML copy of every formula for screen
+  // readers; it is laid out in the text font and can reach past the visible
+  // formula, so formulas are measured by their own box only.
+  function extent(line) {
+    let right = -Infinity, text = "";
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+      acceptNode: n => n.parentElement.closest("mjx-container, .msp")
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    const range = document.createRange();
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      let rects;
+      if (n.nodeType === 1) {
+        if (!n.matches("mjx-container")) continue;
+        rects = [n.getBoundingClientRect()];
+      } else {
+        text += n.data;
+        if (!n.data.trim()) continue;
+        range.selectNodeContents(n);
+        rects = range.getClientRects();
+      }
+      for (const r of rects) if (r.width > 0 && r.right > right) right = r.right;
+    }
+    return { right, text };
+  }
   function fit() {
     if (!document.body.classList.contains("pdf-lines")) return;
-    for (const line of document.querySelectorAll("p.tex-lines .tl")) {
+    place();
+    for (const line of document.querySelectorAll(".tex-lines .tl")) {
       line.style.wordSpacing = line.style.letterSpacing = "";
       line.querySelectorAll("mjx-container[style]").forEach(m => { m.style.fontSize = ""; });
       const box = line.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(line);
-      const excess = range.getBoundingClientRect().right - box.right;
+      const { right, text } = extent(line);
+      const excess = right - box.right;
       if (excess <= 0.5) continue;
-      const text = line.textContent;
       const spaces = (text.trim().match(/\s+/g) || []).length;
       const fontPx = parseFloat(getComputedStyle(line).fontSize);
       const wordCut = Math.min(excess / Math.max(spaces, 1), 0.06 * fontPx);
@@ -38,7 +79,7 @@
         line.style.letterSpacing = `-${Math.min(left / letters, 0.02 * fontPx).toFixed(3)}px`;
       }
       // MathJax may set inline math a little wider than TeX: scale it by at most 5 %.
-      const still = range.getBoundingClientRect().right - box.right;
+      const still = extent(line).right - box.right;
       const maths = line.querySelectorAll("mjx-container");
       if (still > 0.5 && maths.length) {
         const mathW = [...maths].reduce((w, m) => w + m.getBoundingClientRect().width, 0);
@@ -52,10 +93,10 @@
     const wanted = localStorage.getItem(KEY) !== "reflow";
     document.body.classList.toggle("pdf-lines", fits && wanted);
     if (!(fits && wanted)) {
-      for (const line of document.querySelectorAll("p.tex-lines .tl[style]")) {
+      for (const line of document.querySelectorAll(".tex-lines .tl[style]")) {
         line.style.wordSpacing = line.style.letterSpacing = "";
       }
-      document.querySelectorAll("p.tex-lines mjx-container[style]").forEach(m => { m.style.fontSize = ""; });
+      document.querySelectorAll(".tex-lines mjx-container[style]").forEach(m => { m.style.fontSize = ""; });
     }
     button.hidden = !fits;
     button.textContent = wanted ? "Line breaks: as in the PDF (switch to reflow)"

@@ -226,11 +226,16 @@ article .thebibliography p { text-align: left; hyphens: manual; }
   overflow: visible !important; min-width: 0 !important; padding: 0 !important; }
 
 /* ---------- PDF line breaks (render with exact_line_breaks) ----------
-   Body paragraphs whose lines were captured from the PDF carry
-   <p class="... tex-lines"> with one <span class="tl"> per PDF line. With
-   body.pdf-lines (set by manuscript.js when the window fits the PDF measure)
-   each span is one justified line in the PDF's font, size and measure;
-   otherwise the spans are inline and the text reflows. */
+   Text blocks whose lines were captured from the PDF (body paragraphs, list
+   items, the abstract and float captions) carry class "tex-lines" with one
+   <span class="tl"> per PDF line. With body.pdf-lines (set by manuscript.js
+   when the window fits the PDF measure) each span is one justified line in the
+   PDF's font, size and measure; otherwise the spans are inline and the text
+   reflows. Blocks set to another measure than the body text ("tl-measure")
+   carry it as --tl-w (line width), --tl-x (left offset from the text block),
+   --tl-size and --tl-lh; manuscript.js turns --tl-x into the margin --tl-dx.
+   A formula that TeX broke across lines is split in two; .msp restores the
+   operator's space between the halves when the text reflows. */
 @font-face { font-family: "LM Roman 10"; font-style: normal; font-weight: 400; font-display: swap;
   src: url("fonts/lmroman10-regular.otf") format("opentype"); }
 @font-face { font-family: "LM Roman 10"; font-style: italic; font-weight: 400; font-display: swap;
@@ -240,14 +245,26 @@ article .thebibliography p { text-align: left; hyphens: manual; }
 @font-face { font-family: "LM Roman 10"; font-style: italic; font-weight: 700; font-display: swap;
   src: url("fonts/lmroman10-bolditalic.otf") format("opentype"); }
 .hy { display: none; }
+.msp { display: inline-block; width: .2778em; }   /* \thickmuskip after a relation */
+.msp.med { width: .2222em; }                      /* \medmuskip after a binary operator */
 body.pdf-lines { --text-w: var(--tex-textwidth); }
 body.pdf-lines article { font-family: "LM Roman 10", var(--serif);
   font-size: var(--tex-size); line-height: var(--tex-baseline); }
 body.pdf-lines article p { margin-bottom: 0; }   /* TeX's \parskip is 0 */
-body.pdf-lines article p.tex-lines { text-indent: 0; hyphens: manual; -webkit-hyphens: manual; }
-body.pdf-lines article p.tex-lines .tl { display: block; white-space: nowrap;
+body.pdf-lines article .tex-lines { text-indent: 0; hyphens: manual; -webkit-hyphens: manual; }
+body.pdf-lines article .tex-lines.tl-measure { box-sizing: content-box; width: var(--tl-w);
+  max-width: none; padding-left: 0; padding-right: 0; margin-left: var(--tl-dx, 0px);
+  margin-right: 0; font-size: var(--tl-size); line-height: var(--tl-lh); }
+body.pdf-lines article .tex-lines .tl { display: block; white-space: nowrap;
   text-align: justify; text-align-last: justify;
   word-spacing: -0.111em; }   /* TeX's interword shrink; justification stretches back */
-body.pdf-lines article p.tex-lines .tl.last { text-align-last: left; }
-body.pdf-lines article p.tex-lines .hy { display: inline; }
+body.pdf-lines article .tex-lines .tl.last { text-align-last: left; }
+body.pdf-lines article .tex-lines .hy { display: inline; }
+body.pdf-lines article .tex-lines .msp { display: none; }
+/* A list item set to the PDF's lines shows TeX's label, right-aligned
+   \labelsep before the text, instead of the browser's marker. */
+body.pdf-lines article li:has(> .tex-lines[data-tl-label]) { list-style: none; }
+body.pdf-lines article .tex-lines[data-tl-label] { position: relative; }
+body.pdf-lines article .tex-lines[data-tl-label]::before { content: attr(data-tl-label);
+  position: absolute; top: 0; right: calc(100% + var(--tl-sep, .5em)); white-space: nowrap; }
 header.paper-head .links button.linebreaks { all: unset; cursor: pointer; color: var(--accent); }
