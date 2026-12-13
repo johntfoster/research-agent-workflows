@@ -62,6 +62,26 @@ Run `python3 -m pip install -r requirements-test.txt` then
 `python3 -m unittest discover -s tests -v` before releasing a core revision.
 Consumer repositories advance pins only through separate tested commits.
 
+## HTML preprint companion site (v0.5.0)
+
+`tools/preprint_site/` publishes a LaTeX paper as an HTML preprint on GitHub
+Pages: PDF-identical equation numbers, one-second equation-reference popups,
+and margin notes that open the implementing source, the symbolic derivation
+check or a figure's reproduction recipe in a sliding inspector. The tools are
+generic; each paper keeps only `site/site.json`, `site/data/` and its rendered
+`site/manuscript/`. Run them from the paper repository root:
+
+```sh
+python3 .agent/shared/tools/preprint_site/render_manuscript.py   # needs TeX + tex4ht
+python3 .agent/shared/tools/preprint_site/refresh_anchors.py --check
+python3 .agent/shared/tools/preprint_site/build_site.py          # stdlib only; CI runs it
+```
+
+A paper's `pages.yml` passes the last command as `build-argv` to
+`research-site.yml`. The `preprint-companion-site` skill documents the data
+files, the update routine and new-paper setup. Vendored MathJax, highlight.js
+and marked keep their own licenses (`tools/preprint_site/static/vendor/THIRD_PARTY.md`).
+
 ## Uniform collaboration workflow (v0.4.0)
 
 The four collaboration checkpoints live in `AGENTS.shared.md`. They preserve

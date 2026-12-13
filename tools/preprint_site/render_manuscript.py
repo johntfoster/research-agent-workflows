@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Render the active LaTeX manuscript to an HTML fragment for the companion site.
+
+Run locally (needs TeX Live with tex4ht and poppler's pdftocairo) after the PDF
+build has produced build/main.aux and build/main.bbl:
+
+    latexmk -lualatex -outdir=build main.tex
+    python3 .agent/shared/tools/preprint_site/render_manuscript.py   # from the paper repository root
+
+Writes, under site/manuscript/ (committed, so CI needs no TeX):
+  body.html   the manuscript body; display equations are wrapped in
+              <div class="eqblock" id="eq:..."> blocks and every label carries an
+              element id equal to its LaTeX label
+  meta.json   title, author, label -> number map, figure list, MathJax macros
+  fig/*.png   figures rasterized from the build PDFs
+
+Equation numbers are taken from the PDF build's main.aux and inserted as \\tag,
+so the HTML numbering always matches the PDF.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from siteconfig import CONFIG, ROOT  # noqa: E402
+
+ANCHORS = "|".join(re.escape(p) for p in CONFIG["anchor_label_prefixes"]) or r"(?!)"
+
+OUT = ROOT / "site" / "manuscript"
+MAIN = Path(CONFIG["main_tex"]).stem
+BUILD = ROOT / CONFIG["build_dir"]
+AUX = BUILD / f"{MAIN}.aux"
+BBL = BUILD / f"{MAIN}.bbl"
+MACROS = Path(CONFIG["macros_tex"]).stem
+PREFIX = CONFIG["equation_label_prefix"]
+
+
+def active_sections(main: str) -> list[str]:
+    """Return section files reachable from main.tex through \\input."""
+    seen: list[str] = []
+
+    def walk(text: str) -> None:
+        for name in re.findall(r"\\(?:input|include)\{([^}]+)\}", text):
+            name = name[:-4] if name.endswith(".tex") else name
+            if name == MACROS or name in seen:
+                continue
+            seen.append(name)
+            walk((ROOT / f"{name}.tex").read_text())
+
+    walk(main)
+    return seen
+
+
+def aux_labels() -> dict[str, str]:
+    labels = {}
+    for m in re.finditer(r"\\newlabel\{([^}]+)\}\{\{([^}]*)\}", AUX.read_text()):
+        labels[m.group(1)] = m.group(2)
+    return labels
+
+
+def braced(text: str, start: int) -> tuple[str, int]:
+    """Return the contents of the brace group opening at text[start]."""
+    assert text[start] == "{"
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : i], i + 1
+    raise ValueError("unbalanced braces")
+
+
+def mathjax_macros(defs: str) -> dict[str, object]:
+    macros: dict[str, object] = {"bm": ["\\boldsymbol{#1}", 1]}
+    for m in re.finditer(r"\\DeclareMathOperator\{\\(\w+)\}\{(\w+)\}", defs):
+        macros[m.group(1)] = f"\\operatorname{{{m.group(2)}}}"
+    for m in re.finditer(r"\\newcommand\{\\(\w+)\}(?:\[(\d)\])?", defs):
+        body, _ = braced(defs, m.end())
+        macros[m.group(1)] = [body, int(m.group(2))] if m.group(2) else body
+    return macros
+
+
+def rasterize(spec: str, opts: str, stage: Path, fig_out: Path) -> str:
+    src = ROOT / spec
+    page = re.search(r"page=(\d+)", opts or "")
+    page_no = int(page.group(1)) if page else 1
+    stem = src.stem + (f"-p{page_no}" if page else "")
+    png = fig_out / f"{stem}.png"
+    if not png.exists() or png.stat().st_mtime < src.stat().st_mtime:
+        subprocess.run(
+            ["pdftocairo", "-png", "-r", "170", "-f", str(page_no), "-l", str(page_no),
+             "-singlefile", str(src), str(png.with_suffix(""))],
+            check=True,
+        )
+    shutil.copy(png, stage / "fig" / png.name)
+    subprocess.run(["extractbb", png.name], cwd=stage / "fig", check=True)
+    return f"fig/{png.name}"
+
+
+def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list) -> str:
+    # Equation numbers from the PDF build, so MathJax shows identical tags.
+    def tag(m: re.Match) -> str:
+        label = m.group(1)
+        number = labels.get(label)
+        return (f"\\tag{{{number}}}\\label{{{label}}}" if number else m.group(0))
+
+    text = re.sub(r"\\label\{(" + re.escape(PREFIX) + r"[^}]+)\}", tag, text)
+
+    # Non-equation labels: leave a stable element id for site anchors.
+    text = re.sub(
+        r"\\label\{((?:" + ANCHORS + r")[^}]+)\}",
+        lambda m: f"\\label{{{m.group(1)}}}\\HCode{{<span class=\"lbl\" id=\"{m.group(1)}\"></span>}}",
+        text,
+    )
+
+    def graphic(m: re.Match) -> str:
+        path = rasterize(m.group(2), m.group(1), stage, OUT / "fig")
+        figures.append({"source": m.group(2), "png": path})
+        opts = re.sub(r"page=\d+,?", "", m.group(1) or "").strip(",")
+        return f"\\includegraphics[{opts}]{{{path}}}" if opts else f"\\includegraphics{{{path}}}"
+
+    return re.sub(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+\.pdf)\}", graphic, text)
+
+
+def tex_text(tex: str) -> str:
+    """Plain text of a short LaTeX string (names, affiliations)."""
+    tex = re.sub(r"\\footnote\{.*\}", "", tex)
+    tex = tex.replace("\\&", "&").replace("~", " ")
+    tex = re.sub(r"\\[a-zA-Z]+\*?", "", tex)
+    return re.sub(r"\s+", " ", tex.replace("{", "").replace("}", "")).strip()
+
+
+def authors_and_affiliations(main: str) -> tuple[list, dict]:
+    """Authors (with affiliation keys) from authblk or a plain \\author."""
+    authors = []
+    for m in re.finditer(r"\\author(?:\[([^\]]*)\])?\{", main):
+        body, _ = braced(main, m.end() - 1)
+        email = re.search(r"mailto:([^}]+)\}", body)
+        names = [n for n in re.split(r"\\and", body)] if not m.group(1) else [body]
+        for name in names:
+            authors.append({"name": tex_text(name),
+                            "affiliations": [a.strip() for a in (m.group(1) or "").split(",") if a.strip()],
+                            "email": email.group(1) if email and name is names[0] else None})
+    affils = {}
+    for m in re.finditer(r"\\affil(?:\[([^\]]*)\])?\{", main):
+        body, _ = braced(main, m.end() - 1)
+        affils[m.group(1) or str(len(affils) + 1)] = tex_text(body)
+    return authors, affils
+
+
+def bib_dois(bib: str) -> dict[str, str]:
+    """Map citation key -> DOI for every entry of all.bib that has one."""
+    dois = {}
+    for m in re.finditer(r"@\w+\s*\{\s*([^,\s]+)\s*,", bib):
+        start = bib.index("{", m.start())
+        depth, k = 0, start
+        while k < len(bib):
+            depth += bib[k] == "{"
+            depth -= bib[k] == "}"
+            k += 1
+            if depth == 0:
+                break
+        entry = bib[start:k]
+        d = re.search(r"\bdoi\s*=\s*[{\"]\s*([^}\"]+?)\s*[}\"]", entry, re.I)
+        if d:
+            dois[m.group(1)] = re.sub(r"^https?://(dx\.)?doi\.org/", "", d.group(1))
+    return dois
+
+
+def link_dois(body: str, dois: dict[str, str]) -> tuple[str, int]:
+    """Append a DOI hyperlink to each bibliography item whose entry has a DOI."""
+    linked = 0
+
+    def item(m: re.Match) -> str:
+        nonlocal linked
+        para = m.group(0)
+        key = re.search(r'id="X([^"]+)"', para)
+        doi = dois.get(key.group(1)) if key else None
+        if not doi or "doi.org" in para:
+            return para
+        linked += 1
+        link = (f' <a class="doi" href="https://doi.org/{html.escape(doi)}">'
+                f"doi:{html.escape(doi)}</a>")
+        return para[: -len("</p>")] + link + "</p>"
+
+    body = re.sub(r'<p class="bibitem"\s*>.*?</p>', item, body, flags=re.S)
+    return body, linked
+
+
+CFG = r"""\Preamble{xhtml,mathjax,charset=utf-8,fn-in}
+\begin{document}
+\EndPreamble
+"""
+
+
+def balanced_div_end(body: str, opening: str) -> int:
+    """Index just past the <div> matching `opening` (0 if there is none)."""
+    m = re.search(opening, body)
+    if not m:
+        return 0
+    depth = 0
+    for tag in re.finditer(r"<div\b|</div>", body[m.start():]):
+        depth += 1 if tag.group(0) == "<div" else -1
+        if depth == 0:
+            return m.start() + tag.end()
+    return 0
+
+
+def postprocess(raw: str, title: str) -> str:
+    body = re.search(r"<body[^>]*>(.*)</body>", raw, re.S).group(1)
+    # tex4ht prints the title block itself; the site template supplies it.
+    # Drop it: keep from the abstract, or else from just after the title block.
+    abstract = re.search(r'<div\s+class="abstract"', body)
+    if abstract:
+        body = body[abstract.start():]
+    else:
+        body = body[balanced_div_end(body, r'<div\s+class="maketitle"'):]
+    for lig, plain in {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl"}.items():
+        body = body.replace(lig, plain)
+    body = re.sub(r"^\s*<!--l\. \d+-->", "", body, flags=re.M)
+
+    # Pull each display equation out of its paragraph into an anchored block.
+    def eqblock(m: re.Match) -> str:
+        math = m.group(0)
+        found = re.findall(r"\\label \{([^}]+)\}", math)
+        ident = f' id="{found[0]}" data-label="{found[0]}"' if found else ""
+        # Further labels (rows of align, gather, ...) anchor inside the same block.
+        extra = "".join(f'<span class="lbl" id="{l}" data-label="{l}"></span>' for l in found[1:])
+        return f'</p><div class="eqblock"{ident}>{extra}{math}</div><p class="cont">'
+
+    envs = r"(?:equation|align|gather|multline|flalign|eqnarray)\*?"
+    body = re.sub(r"\\begin \{(" + envs + r")\}.*?\\end \{\1\}", eqblock, body, flags=re.S)
+    body = re.sub(r'<p class="(?:cont|noindent|indent)"\s*>\s*</p>', "", body)
+    # Title footnotes (\\thanks, author email) belong to the stripped title block.
+    body = re.sub(r'<p class="indent"\s*>\s*<a\s+href="#kt-\d+"[^>]*>.*?</p>', "", body, flags=re.S)
+    body = re.sub(r'<div class="footnotes">(?:\s|<p>|</p>|<!--.*?-->)*</div>', "", body)
+    body = re.sub(r"\n\s*\n+", "\n", body)
+    body = "\n".join(line.rstrip() for line in body.split("\n")).strip() + "\n"
+    return body
+
+
+def main() -> int:
+    for need in (AUX, BBL):
+        if not need.exists():
+            print(f"missing {need.relative_to(ROOT)}; build the PDF first", file=sys.stderr)
+            return 1
+    main_tex = (ROOT / CONFIG["main_tex"]).read_text()
+    labels = aux_labels()
+    sections = active_sections(main_tex)
+    title = re.search(r"\\title\{([^}]*)\}", main_tex).group(1)
+    authors, affiliations = authors_and_affiliations(main_tex)
+    author = ", ".join(a["name"] for a in authors)
+    abstract_tex = ""
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "fig").mkdir(exist_ok=True)
+    figures: list = []
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        (stage / "fig").mkdir()
+        (stage / "sections").mkdir()
+        if (ROOT / CONFIG["macros_tex"]).exists():
+            shutil.copy(ROOT / CONFIG["macros_tex"], stage / f"{MACROS}.tex")
+        shutil.copy(BBL, stage / "main.bbl")
+        for name in sections:
+            text = (ROOT / f"{name}.tex").read_text()
+            (stage / f"{name}.tex").write_text(prepare_source(text, labels, stage, figures))
+        eqnums = "".join(
+            f"\\expandafter\\def\\csname eqnum@{k}\\endcsname{{{v}}}\n"
+            for k, v in labels.items() if k.startswith(PREFIX)
+        )
+        (stage / "eqnums.tex").write_text(eqnums)
+        wrapper = main_tex
+        for line in CONFIG["html_drop_preamble_lines"]:
+            wrapper = wrapper.replace(line + "\n", "")
+        inject = ("\\input{eqnums}\n"
+                  "\\renewcommand{\\eqref}[1]{\\HCode{<a class=\"eqref\" href=\"\\##1\">}"
+                  "(\\csname eqnum@#1\\endcsname)\\HCode{</a>}}\n")
+        macros_input = f"\\input{{{MACROS}}}"
+        if macros_input in wrapper:   # after the macros, so \eqref is not redefined again
+            wrapper = wrapper.replace(macros_input, macros_input + "\n" + inject, 1)
+        else:
+            wrapper = wrapper.replace("\\begin{document}", inject + "\\begin{document}", 1)
+        (stage / "main.tex").write_text(wrapper)
+        (stage / "html.cfg").write_text(CFG)
+        log = subprocess.run(
+            ["htlatex", "main.tex", "html.cfg", " -cunihtf -utf8", "", "-interaction=nonstopmode"],
+            cwd=stage, capture_output=True, text=True,
+        )
+        html_file = stage / "main.html"
+        if not html_file.exists():
+            print(log.stdout[-4000:], file=sys.stderr)
+            return 1
+        errors = re.findall(r"^! .*", (stage / "main.log").read_text(errors="replace"), re.M)
+        body = postprocess(html_file.read_text(errors="replace"), title)
+        unresolved = body.count("??")
+        body, doi_links = link_dois(body, bib_dois((ROOT / CONFIG["bib"]).read_text() if (ROOT / CONFIG["bib"]).exists() else ""))
+
+    (OUT / "body.html").write_text(body)
+    shutil.copy2(BUILD / f"{MAIN}.pdf", OUT / "main.pdf")
+    defs = (ROOT / CONFIG["macros_tex"]).read_text() if (ROOT / CONFIG["macros_tex"]).exists() else ""
+    meta = {
+        "title": title,
+        "author": author,
+        "authors": authors,
+        "affiliations": affiliations,
+        "doi_links": doi_links,
+        "sections": sections,
+        "labels": labels,
+        "figures": figures,
+        "macros": mathjax_macros(defs),
+        "source_sha256": hashlib.sha256(
+            "".join((ROOT / f"{s}.tex").read_text() for s in sections).encode()
+        ).hexdigest(),
+        "tex_errors": errors,
+        "unresolved_references": unresolved,
+    }
+    (OUT / "meta.json").write_text(json.dumps(meta, indent=1) + "\n")
+    nblocks = body.count('class="eqblock"')
+    print(f"wrote {OUT.relative_to(ROOT)}: {len(body)} bytes, {len(figures)} figures, "
+          f"{nblocks} equation blocks, {len(errors)} TeX errors, "
+          f"{unresolved} unresolved references, {doi_links} DOI links")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,164 @@
+---
+name: preprint-companion-site
+description: Build, update or set up a LaTeX paper's companion website - an HTML preprint with equation-reference hover popups and Tufte margin notes that open the implementing code (C++ or other), the symbolic (SymPy) derivation check, or a figure's reproduction recipe in a sliding inspector. Use after manuscript, implementation, derivation-check, figure or example changes; to add an example or derivation check; to refresh equation-to-code anchors; to deploy; or to set the site up in a new paper repository. Use for any request touching site/, examples/ or SITE_GOAL.md in a paper repository.
+---
+
+# Preprint companion site
+
+The tools live in this workflow core at `.agent/shared/tools/preprint_site/`
+and run from the paper repository root; everything specific to a paper lives
+in that paper's `site/` and examples directories. Read the paper's
+`SITE_GOAL.md` and local site skill or `AGENTS.md` first: local publication
+limits and scientific authority control. Site work never edits `*.tex`, the
+bibliography or implementation behaviour; record what the paper side must
+change under "Requests to the paper" in `SITE_GOAL.md`.
+
+Commands below abbreviate `python3 .agent/shared/tools/preprint_site/` as `T/`.
+
+## Features (keep all of them working)
+
+- **Preprint.** The whole manuscript in HTML (tex4ht + MathJax 3), equation
+  numbers identical to the PDF, justified text, title/authors/affiliations from
+  `\title`/`\author`/`\affil`, bibliography with a doi.org link for every entry
+  that has a `doi` field.
+- **Equation popups.** Hovering an equation reference for 1 s (or focusing it
+  with the keyboard) shows that equation in a popup; clicking still jumps to
+  it. The popup copies the rendered display, so it always matches.
+- **Margin notes**, stacked in one margin column per display:
+  - code label (e.g. **C++**): opens the implementing source at the line that
+    evaluates the equation, with tabs when several objects implement it;
+  - **SymPy**: opens the symbolic derivation check at the line of each check,
+    with the identity it proves and the command to run it;
+  - **RUN**: on figures and tables, opens the example's reproduction page.
+- **Inspector.** Clicking a note slides a panel in from the right and shifts
+  the text left; the code viewer is highlighted and scrollable through the
+  whole file. `?inspect=<label>[&kind=code|proof|repro][&noscroll=1]` is a
+  shareable deep link that opens one note.
+- **Reproduction pages** per example, listing every file it needs, plus a
+  setup page; every listed file opens in the source viewer.
+
+## Pieces
+
+Shared tools (`.agent/shared/tools/preprint_site/`; change them here, never copy them into a paper):
+
+| Path | Role |
+| --- | --- |
+| `siteconfig.py` | reads the paper's `site/site.json` over defaults; root is the working directory or `PREPRINT_SITE_ROOT` |
+| `render_manuscript.py` | tex4ht → `site/manuscript/{body.html,meta.json,fig/,main.pdf}`; run locally, output committed |
+| `refresh_anchors.py` | relocates code anchors by `anchor_text`; `--check` fails on drift |
+| `build_site.py` | assembles the site (stdlib Python; CI runs it); fails on a missing derivation anchor or label |
+| `static/` | `style.css`, `manuscript.js` (popups, notes, inspector), `viewer.js`, `example.js`, vendored MathJax 3.2.2, highlight.js 11.10.0, marked 12.0.2 (`static/vendor/THIRD_PARTY.md`) |
+
+The paper's `.github/workflows/pages.yml` calls `research-site.yml` with
+`build-argv: '["python3", ".agent/shared/tools/preprint_site/build_site.py"]'`
+and `deploy: true` on pushes to `main`.
+
+Per-repository data (curated):
+
+| Path | Contents |
+| --- | --- |
+| `site/site.json` | repository URL, brand, `main_tex`, `macros_tex`, `bib`, `build_dir`, preamble lines tex4ht cannot take (`html_drop_preamble_lines`), `equation_label_prefix`, `anchor_label_prefixes` (labels that get element ids; default sec/fig/tab/app), `code` (name, note label, description, dirs, suffixes, exclude, extra files), `examples_dir`, examples page text, output dir |
+| `site/static/` (optional) | overlay copied over the shared assets, e.g. extra CSS |
+| `site/data/equation-anchors.json` | `equations`: label → implementations `{file, line, line_end, object, method, role, confidence, anchor_text}` |
+| `site/data/derivation-checks.json` | `scripts`: `{script, title, run, writes, summary, checks: [{name, anchor_text, labels, confidence, statement}]}` |
+| `examples/<id>/example.json`, `README.md`, `inputs/` | one reproduction recipe per verified example |
+| `examples/SETUP.md` | building the implementation |
+| `SITE_GOAL.md` | the site's durable goal and honest per-example status |
+
+## Routine update (after manuscript or code changes)
+
+1. **PDF first.** Equation numbers and the bibliography come from the PDF
+   build (shared latex-workshop-recompile skill).
+2. **Render.** `T/render_manuscript.py`. It must report 0 TeX
+   errors and 0 unresolved references, and as many equation blocks as
+   numbered displays. Figures are rasterized from the build PDFs named in
+   `\includegraphics`. Add a verified DOI to the bibliography rather than
+   editing HTML.
+   - If another session has uncommitted manuscript edits, render in a clean
+     worktree (`git worktree add --detach <dir> HEAD`, copy in only the files
+     being published, symlink the figure directories under `build/`) and copy
+     its `site/manuscript/` back, so unreviewed text is not published.
+3. **Anchors.** `T/refresh_anchors.py`. Shifted code is relocated
+   automatically. A code anchor's `anchor_text` is the whole stripped source
+line (recorded by the script); a derivation anchor's is a substring. For a
+**broken** anchor, open the equation and the code, fix
+   `file`/`line`/`line_end`/`role`, and delete `anchor_text` to re-record it.
+   For an **unmapped** label add an entry: the lines that evaluate the
+   expression, not the declaration, or `"implementations": []` with a note.
+   Remove **stale** labels. `--check` must pass.
+4. **Derivation checks.** When a symbolic check is added or changed, add or
+   edit its entry in `site/data/derivation-checks.json`. `anchor_text` must
+   occur exactly once in the script (the build fails otherwise); `labels` are
+   the equations whose derivation the check proves. State limits in the
+   `statement` (e.g. a special case only) and use `confidence` `medium` when
+   the mapping to the printed equation is indirect. Only scripts that check
+   the current manuscript belong here; frozen review snapshots do not.
+5. **Examples.** If a figure, table or driver changed, update its example. If
+   a run finished, set `status` to `complete` and remove the gap from
+   `SITE_GOAL.md`.
+6. **Build and inspect.** `T/build_site.py`; any
+   `missing in <example>` line is a defect. Before committing, verify:
+   - **Widths.** No display wider than the text column (714 px at the default
+     width): load the page headless, compare each `.eqblock mjx-container svg`
+     width with the `article` width, and split any overrun in the source,
+     resolving its number with the latex-equation-resolver skill and keeping
+     every bracket pair on one line.
+   - **Popups and notes** with a probe script and screenshots.
+
+   Headless snap Chromium cannot read hidden directories or write `/tmp`, so
+   build into `$HOME/snap/chromium/common/<name>` with `--output`, and use
+   `--allow-file-access-from-files --virtual-time-budget=20000`. Scrolled
+   captures come out blank: use a tall window (e.g. 1500x9000) with
+   `noscroll=1`. Chromium resizes the page at capture time, and a resize
+   closes the popup, so a popup screenshot needs the popup's `hidden` setter
+   disabled in the probe; check popup timing from `--dump-dom` instead.
+7. **Commit and deploy** with the shared `commit` skill. A push to `main`
+   deploys through `pages.yml`; pushing needs the author's authorization for
+   that session. Then check the run conclusion (`gh run list --workflow
+   pages.yml`) and fetch the deployed page and one example page.
+
+## Adding or revising an example
+
+1. Trace the chain: figure PDF → plot script → evidence it reads → inputs →
+   input generator and its exact arguments → binary or source tree. Record
+   gaps honestly; never claim reproducibility that has not been rerun.
+2. `examples/<id>/example.json`: `order`, `labels` (manuscript `fig:`/`tab:`
+   labels, which place the **RUN** notes), `status` (`complete`, `running`,
+   `pending`), `cost`, and `files`, each `{path, role}`.
+3. Copy needed files that live under ignored directories into
+   `examples/<id>/inputs/<original path minus first directory>` (at most 5 MB
+   each) and name the origin in `role`. Prefer drivers that write tracked inputs.
+4. `README.md`: what is verified against what, commands from the repository
+   root, outputs, cost, the code revision of the published result, known gaps.
+5. Rebuild and open `reproduce/<id>.html`.
+
+## Setting up a new paper repository
+
+1. Pin this workflow core as `.agent/shared` (the paper-repository
+   bootstrapper does this) and add `pages.yml` as above.
+2. Write `site/site.json`. Find the `html_drop_preamble_lines` by running
+   the renderer: packages tex4ht rejects (fontspec, microtype, unicode-math)
+   go there. The `\eqref` override is injected after `\input{<macros_tex>}`,
+   or before `\begin{document}` when there is none. Sections are followed
+   through `\input` and `\include`.
+3. Start `site/data/equation-anchors.json` as `{"equations": []}` and run
+   `T/refresh_anchors.py` to list unmapped labels; map them as in step 3
+   above. Add `derivation-checks.json` and examples as they exist; both are
+   optional, and their margin notes, banner text and Reproduce page appear
+   only when present.
+4. Render, build, run the width check, and inspect every feature listed at
+   the top. The renderer handles `equation`, `align`, `gather`, `multline`,
+   `flalign`, `eqnarray` and their starred forms; extra labels in a
+   multi-row display become anchors inside the same block.
+5. Add a `SITE_GOAL.md` and, if needed, a short local skill holding only that
+   paper's publication limits and conventions.
+
+## Rules
+
+- Never publish third-party PDFs, unpublished collaborator material or review
+  snapshots of them; the paper's local rules name the paths, and its
+  `.gitignore` must exclude them.
+- Keep vendored libraries pinned and local; no CDN links. Fix tool bugs in
+  this core and advance each paper's pin after validating that paper.
+- `site/manuscript/` is generated: re-render it, never hand-edit it.
+- Low-confidence anchors stay marked until the author reviews them.

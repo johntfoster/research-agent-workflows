@@ -1,3 +1,18 @@
+# v0.5.0 — HTML preprint companion site
+
+- Add `tools/preprint_site/`: tex4ht manuscript rendering with PDF equation
+  numbers and DOI-linked bibliography, equation-reference hover popups, and
+  margin notes for implementing code, SymPy derivation checks and figure
+  reproduction recipes, opened in a sliding inspector with a highlighted code
+  viewer. All paper-specific settings come from the paper's `site/site.json`
+  and `site/data/`; an optional `site/static/` overlays the shared assets.
+- Add the `preprint-companion-site` skill and its route.
+- Vendor MathJax 3.2.2, highlight.js 11.10.0 and marked 12.0.2 with their
+  licenses in `static/vendor/THIRD_PARTY.md`.
+- Add fixture tests for the site build, derivation-anchor failures,
+  example-free papers, missing configuration, anchor checks and renderer
+  helpers. 37 tests pass.
+
 # v0.4.1 — legacy discovery-link migration
 
 - Preserve legacy skill symlinks in runtime backups and replace only the discovery

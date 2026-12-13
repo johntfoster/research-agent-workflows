@@ -127,6 +127,20 @@
     },
     {
       "any": [
+        "preprint site",
+        "paper website",
+        "html preprint",
+        "margin note",
+        "equation popup",
+        "site.json"
+      ],
+      "skills": [
+        "preprint-companion-site"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
         "codespace",
         "devcontainer"
       ],
