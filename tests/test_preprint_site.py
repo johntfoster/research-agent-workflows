@@ -219,6 +219,40 @@ print(json.dumps({"text": text, "figures": figures, "sections": r.active_section
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('texfig.save()', res.stderr)
 
+    def test_input_macros_and_equation_crefs(self):
+        r = self.root
+        cfg = json.loads((r / 'site' / 'site.json').read_text())
+        cfg.update({'main_tex': 'paper/main.tex', 'macros_tex': 'paper/defs.tex',
+                    'input_macros': {'paperinput': 'paper/', 'figureinput': 'figures/'}})
+        (r / 'site' / 'site.json').write_text(json.dumps(cfg))
+        (r / 'paper' / 'sections').mkdir(parents=True)
+        (r / 'notes').mkdir()
+        (r / 'paper' / 'main.tex').write_text(
+            '\\newcommand{\\paperinput}[1]{\\IfFileExists{paper/#1}{\\input{paper/#1}}{\\input{#1}}}\n'
+            '\\paperinput{defs.tex}\n\\begin{document}\n\\paperinput{sections/a.tex}\n'
+            '\\paperinput{../notes/b.tex}\n\\end{document}\n')
+        (r / 'paper' / 'defs.tex').write_text('\\newcommand{\\x}{x}\n')
+        (r / 'paper' / 'sections' / 'a.tex').write_text(
+            'See \\cref{eq:energy}, \\Cref{eq:energy} and \\ref{eq:energy}.\n')
+        (r / 'notes' / 'b.tex').write_text('Notes.\n')
+        code = r'''
+import json, tempfile, render_manuscript as r
+from pathlib import Path
+main = (r.ROOT / "paper/main.tex").read_text()
+text = r.prepare_source((r.ROOT / "paper/sections/a.tex").read_text(), {"eq:energy": "4"}, Path(tempfile.mkdtemp()), [])
+print(json.dumps({"sections": r.active_sections(main), "macros": r.MACROS,
+                  "wrapper": r.expand_input_macros(main), "text": text}))
+'''
+        env = {**os.environ, 'PREPRINT_SITE_ROOT': str(r), 'PYTHONPATH': str(TOOLS)}
+        res = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=env, cwd=r)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(out['sections'], ['paper/sections/a', 'notes/b'])
+        self.assertEqual(out['macros'], 'paper/defs')
+        self.assertIn('\\input{paper/defs}\n', out['wrapper'])
+        self.assertIn('\\newcommand{\\paperinput}[1]', out['wrapper'])
+        self.assertEqual(out['text'], 'See equation~\\eqref{eq:energy}, Equation~\\eqref{eq:energy} and 4.\n')
+
     def test_texfig_pgf_is_self_contained(self):
         sys.path.insert(0, str(CORE / 'tools' / 'figures'))
         import texfig

@@ -82,7 +82,7 @@ Per-repository data (curated):
 
 | Path | Contents |
 | --- | --- |
-| `site/site.json` | repository URL, brand, `main_tex`, `macros_tex`, `bib`, `build_dir`, preamble lines tex4ht cannot take (`html_drop_preamble_lines`), `equation_label_prefix`, `exact_line_breaks` and `pdf_engine` (default `lualatex`), `anchor_label_prefixes` (labels that get element ids; default sec/fig/tab/app), `code` (name, note label, description, dirs, suffixes, exclude, extra files), `examples_dir`, examples page text, output dir |
+| `site/site.json` | repository URL, brand, `main_tex`, `macros_tex`, `bib`, `build_dir`, preamble lines tex4ht cannot take (`html_drop_preamble_lines`), `equation_label_prefix`, `exact_line_breaks` and `pdf_engine` (default `lualatex`), `anchor_label_prefixes` (labels that get element ids; default sec/fig/tab/app), `input_macros` (the paper's own `\input` wrappers, macro → directory, e.g. `{"paperinput": "paper/"}`), `pgf_without_pdf` (`stop`, or `typeset` a PGF figure whose PDF is missing or stale alone into `.agent-runtime/pgf-figures/`, with `pgf_preamble`), `code` (name, note label, description, dirs, suffixes, exclude, extra files), `examples_dir`, examples page text, output dir |
 | `site/static/` (optional) | overlay copied over the shared assets, e.g. extra CSS |
 | `site/data/equation-anchors.json` | `equations`: label → implementations `{file, line, line_end, object, method, role, confidence, anchor_text}` |
 | `site/data/derivation-checks.json` | `scripts`: `{script, title, run, writes, summary, checks: [{name, anchor_text, labels, confidence, statement}]}` |

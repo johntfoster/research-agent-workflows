@@ -35,7 +35,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from siteconfig import CONFIG, ROOT  # noqa: E402
+from siteconfig import CONFIG, ROOT, expand_input_macros  # noqa: E402
 
 ANCHORS = "|".join(re.escape(p) for p in CONFIG["anchor_label_prefixes"]) or r"(?!)"
 
@@ -44,7 +44,7 @@ MAIN = Path(CONFIG["main_tex"]).stem
 BUILD = ROOT / CONFIG["build_dir"]
 AUX = BUILD / f"{MAIN}.aux"
 BBL = BUILD / f"{MAIN}.bbl"
-MACROS = Path(CONFIG["macros_tex"]).stem
+MACROS = Path(CONFIG["macros_tex"]).with_suffix("").as_posix()
 PREFIX = CONFIG["equation_label_prefix"]
 
 
@@ -54,15 +54,15 @@ def active_sections(main: str) -> list[str]:
 
     def walk(text: str) -> None:
         for name in re.findall(r"\\(?:input|include)\{([^}]+)\}", text):
-            if name.endswith(".pgf"):   # a matplotlib figure, not a section
+            if name.endswith(".pgf") or "#" in name:   # a figure, or a macro parameter
                 continue
             name = name[:-4] if name.endswith(".tex") else name
             if name == MACROS or name in seen:
                 continue
             seen.append(name)
-            walk((ROOT / f"{name}.tex").read_text())
+            walk(expand_input_macros((ROOT / f"{name}.tex").read_text()))
 
-    walk(main)
+    walk(expand_input_macros(main))
     return seen
 
 
@@ -71,7 +71,7 @@ def figure_files(sections: list[str]) -> list[Path]:
     files: list[Path] = []
     for name in sections:
         try:
-            text = (ROOT / f"{name}.tex").read_text()
+            text = expand_input_macros((ROOT / f"{name}.tex").read_text())
         except FileNotFoundError:
             continue
         for m in re.finditer(r"\\import\{([^}]*)\}\{([^}]+\.pgf)\}|\\input\{([^}]+\.pgf)\}", text):
@@ -142,6 +142,9 @@ def pgf_figure(spec: str) -> tuple[str, str]:
     """
     pgf = ROOT / spec
     pdf = pgf.with_suffix(".pdf")
+    stale = pdf.is_file() and pgf.is_file() and pdf.stat().st_mtime < pgf.stat().st_mtime - 1
+    if (stale or not pdf.is_file()) and CONFIG.get("pgf_without_pdf") == "typeset":
+        pdf = typeset_pgf(pgf)
     if not pdf.is_file():
         sys.exit(f"render_manuscript: {spec} has no {pdf.name} beside it; "
                  "re-run its generator with texfig.save()")
@@ -153,7 +156,36 @@ def pgf_figure(spec: str) -> tuple[str, str]:
     return str(pdf.relative_to(ROOT)), f"width={width_bp * 72.27 / 72:.2f}pt"
 
 
+def typeset_pgf(pgf: Path) -> Path:
+    """Set a PGF figure that has no PDF beside it on its own page, cached by modification time."""
+    cache = ROOT / ".agent-runtime" / "pgf-figures"
+    cache.mkdir(parents=True, exist_ok=True)
+    pdf = cache / f"{pgf.stem}.pdf"
+    if pdf.is_file() and pdf.stat().st_mtime >= pgf.stat().st_mtime:
+        return pdf
+    preamble = "\n".join(CONFIG.get("pgf_preamble", []))
+    (cache / f"{pgf.stem}.tex").write_text(
+        "\\documentclass{standalone}\n\\usepackage{pgf}\n" + preamble +
+        "\n\\providecommand{\\mathdefault}[1]{#1}\n\\begin{document}\n"
+        f"\\input{{{pgf.name}}}\n\\end{{document}}\n")
+    engine = CONFIG.get("pdf_engine", "lualatex")
+    run = subprocess.run([engine, "-interaction=nonstopmode", "-halt-on-error",
+                          f"-output-directory={cache}", str(cache / f"{pgf.stem}.tex")],
+                         cwd=pgf.parent, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if run.returncode != 0 or not pdf.is_file():
+        sys.exit(f"render_manuscript: typesetting {pgf.relative_to(ROOT)} alone failed; see "
+                 f"{(cache / (pgf.stem + '.log')).relative_to(ROOT)}")
+    return pdf
+
+
 def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list) -> str:
+    text = expand_input_macros(text)
+    # Equations stay TeX for MathJax, so LaTeX never sees their labels: route single-label
+    # \cref, \Cref and \ref to an equation through the \eqref override (cleveref's wording).
+    eq = r"\{(" + re.escape(PREFIX) + r"[^},]+)\}"
+    text = re.sub(r"\\cref" + eq, r"equation~\\eqref{\1}", text)
+    text = re.sub(r"\\Cref" + eq, r"Equation~\\eqref{\1}", text)
+    text = re.sub(r"\\ref" + eq, lambda m: labels.get(m.group(1), "??"), text)
     # Equation numbers from the PDF build, so MathJax shows identical tags.
     def tag(m: re.Match) -> str:
         label = m.group(1)
@@ -192,7 +224,7 @@ def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list
 
 def tex_text(tex: str) -> str:
     """Plain text of a short LaTeX string (names, affiliations)."""
-    tex = re.sub(r"\\footnote\{.*\}", "", tex)
+    tex = re.sub(r"\\(?:footnote|thanks)\{.*\}", "", tex)
     tex = tex.replace("\\&", "&").replace("~", " ")
     tex = re.sub(r"\\[a-zA-Z]+\*?", "", tex)
     return re.sub(r"\s+", " ", tex.replace("{", "").replace("}", "")).strip()
@@ -454,17 +486,19 @@ def main() -> int:
         if (stage / "main.html").exists():
             (stage / "main.html").unlink()
         if (ROOT / CONFIG["macros_tex"]).exists():
+            (stage / f"{MACROS}.tex").parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / CONFIG["macros_tex"], stage / f"{MACROS}.tex")
         shutil.copy(BBL, stage / "main.bbl")
         for name in sections:
             text = (ROOT / f"{name}.tex").read_text()
+            (stage / f"{name}.tex").parent.mkdir(parents=True, exist_ok=True)
             (stage / f"{name}.tex").write_text(prepare_source(text, labels, stage, figures))
         eqnums = "".join(
             f"\\expandafter\\def\\csname eqnum@{k}\\endcsname{{{v}}}\n"
             for k, v in labels.items() if k.startswith(PREFIX)
         )
         (stage / "eqnums.tex").write_text(eqnums)
-        wrapper = main_tex
+        wrapper = expand_input_macros(main_tex)
         for line in CONFIG["html_drop_preamble_lines"]:
             wrapper = wrapper.replace(line + "\n", "")
         inject = ("\\input{eqnums}\n"

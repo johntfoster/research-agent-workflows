@@ -22,21 +22,22 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from siteconfig import CONFIG, ROOT  # noqa: E402
+from siteconfig import CONFIG, ROOT, expand_input_macros  # noqa: E402
 
 DATA = ROOT / "site" / "data" / "equation-anchors.json"
 PREFIX = CONFIG["equation_label_prefix"]
-MACROS = Path(CONFIG["macros_tex"]).stem
+MACROS = Path(CONFIG["macros_tex"]).with_suffix("").as_posix()
 
 
 def active_labels() -> set[str]:
     labels: set[str] = set()
 
     def walk(text: str) -> None:
+        text = expand_input_macros(text)
         labels.update(re.findall(r"\\label\{(" + re.escape(PREFIX) + r"[^}]+)\}", text))
         for name in re.findall(r"\\(?:input|include)\{([^}]+)\}", text):
             name = name[:-4] if name.endswith(".tex") else name
-            if name != MACROS:
+            if name != MACROS and not name.endswith(".pgf") and "#" not in name:
                 walk((ROOT / f"{name}.tex").read_text())
 
     walk((ROOT / CONFIG["main_tex"]).read_text())

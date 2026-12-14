@@ -43,6 +43,13 @@ DEFAULTS = {
     "examples_intro": "Each example below has a page with the complete recipe and every file it uses.",
     "examples_setup_note": "",
     "output": ".agent-runtime/site",
+    # A paper's own \\input wrappers, macro name -> directory its argument is relative to,
+    # e.g. {"paperinput": "paper/", "figureinput": "figures/"}; read as plain \\input.
+    "input_macros": {},
+    # A matplotlib PGF figure with no PDF beside it: "stop" the render, or "typeset"
+    # it alone (with pgf_preamble) into .agent-runtime/pgf-figures/.
+    "pgf_without_pdf": "stop",
+    "pgf_preamble": ["\\usepackage{lmodern}"],
 }
 
 
@@ -60,3 +67,15 @@ def load() -> dict:
 
 
 CONFIG = load()
+
+
+def expand_input_macros(text: str) -> str:
+    """Rewrite the paper's input wrappers (site.json input_macros) as \\input{path from the root}."""
+    import posixpath
+    import re
+    for name, prefix in CONFIG.get("input_macros", {}).items():
+        def plain(m: "re.Match", prefix: str = prefix) -> str:
+            path = posixpath.normpath(posixpath.join(prefix, m.group(1)))
+            return "\\input{" + (path[:-4] if path.endswith(".tex") else path) + "}"
+        text = re.sub(r"\\" + re.escape(name) + r"\{([^}#]+)\}", plain, text)
+    return text
