@@ -34,15 +34,25 @@ Commands below abbreviate `python3 .agent/shared/tools/preprint_site/` as `T/`.
   toggle. Paragraphs that cannot be matched exactly (text that differs from
   the HTML, an unidentified break inside inline math) reflow; headings, the
   title block, tables and the bibliography are not set line for line.
-- **Equation popups.** Hovering an equation reference for 1 s (or focusing it
-  with the keyboard) shows that equation in a popup; clicking still jumps to
-  it. The popup copies the rendered display, so it always matches.
+- **Reference popups.** Hovering a reference for 1 s (or focusing it with the
+  keyboard) shows a popup; clicking still jumps to the target. An equation
+  reference shows the rendered display; a citation shows its bibliography
+  entry with the DOI opening in a new tab; a section or appendix reference
+  shows the heading and the section's first paragraph. Popups are copies of
+  the rendered page, so they always match, and stay open while the pointer is
+  over them so their links can be used.
 - **Margin notes**, stacked in one margin column per display:
   - code label (e.g. **C++**): opens the implementing source at the line that
     evaluates the equation, with tabs when several objects implement it;
   - **SymPy**: opens the symbolic derivation check at the line of each check,
     with the identity it proves and the command to run it;
   - **RUN**: on figures and tables, opens the example's reproduction page.
+- **Figure viewer.** A click anywhere in a figure (except its links and margin
+  notes) opens it enlarged in a lightbox, from a vector copy (`fig/<name>.svg`),
+  with the caption below it. Zoom with the buttons, `+`/`-`/`0`/`1`,
+  Ctrl/⌘ + wheel or a pinch, and double-click; drag to pan. Esc, × or a
+  backdrop click closes it. In the live preview, the open figure survives the
+  automatic reload, so a regenerated plot reappears in place.
 - **Inspector.** Clicking a note slides a panel in from the right and shifts
   the text left; the code viewer is highlighted and scrollable through the
   whole file. `?inspect=<label>[&kind=code|proof|repro][&noscroll=1]` is a
@@ -121,8 +131,12 @@ It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
    build (shared latex-workshop-recompile skill).
 2. **Render.** `T/render_manuscript.py`. It must report 0 TeX
    errors and 0 unresolved references, and as many equation blocks as
-   numbered displays. Figures are rasterized from the build PDFs named in
-   `\includegraphics`. Add a verified DOI to the bibliography rather than
+   numbered displays. Figures are rasterized (PNG with transparency, plus an
+   SVG for the figure viewer) from the build PDFs named in `\includegraphics`,
+   and matplotlib PGF figures (`\import{dir/}{x.pgf}`, `\input{x.pgf}`) from
+   the `x.pdf` that `texfig.save()` writes beside them, at their printed width.
+   The render stops if that PDF is missing or older than the PGF: re-run the
+   figure's generator (matplotlib-pgf-figures skill). Add a verified DOI to the bibliography rather than
    editing HTML.
    - With `exact_line_breaks`, the renderer also prints how many body
      paragraphs are set line for line and whether the capture is identical
@@ -158,7 +172,9 @@ line (recorded by the script); a derivation anchor's is a substring. For a
      width with the `article` width, and split any overrun in the source,
      resolving its number with the latex-equation-resolver skill and keeping
      every bracket pair on one line.
-   - **Popups and notes** with a probe script and screenshots.
+   - **Popups, notes and the figure viewer** with a probe script and
+     screenshots (`window.preprintLightbox.open(figureElement)` opens the
+     viewer from a probe).
    - **PDF lines** (when enabled): in a window wider than the measure, every
      non-final `.tl` line must reach the right margin and no line may extend
      past it by more than a few pixels (compare each span's box with a

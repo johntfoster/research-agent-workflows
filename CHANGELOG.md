@@ -1,3 +1,57 @@
+# v0.8.0 — matplotlib PGF figures in the paper's fonts; figure viewer
+
+- New skill `matplotlib-pgf-figures` and helper `tools/figures/texfig.py`.
+  Every plot is drawn with matplotlib and exported to PGF. The paper's TeX
+  engine sets its text and mathematics in the document's fonts, at the printed
+  width (a fraction of `\textwidth`). The figure is never scaled, and its
+  background is transparent. `texfig.save()` writes `<name>.pgf` for
+  `\import` and `<name>.pdf` from the same typesetting. The `.pgf` defines
+  `\mathdefault` itself. An optional `figure-style.json` holds the paper's
+  engine, text width, base font size and preamble. `texfig.py --check` rejects
+  non-TeX fonts. `texfig.py --audit` lists every graphic a manuscript includes
+  and whether it conforms. `AGENTS.shared.md` adds a Figures section, and
+  `agent-profile.json` routes plotting requests to the skill.
+- `render_manuscript.py` handles `\import{dir/}{x.pgf}` and `\input{x.pgf}`.
+  It rasterizes the `x.pdf` beside each PGF figure at its printed width, and
+  stops if that PDF is missing or stale. Section discovery skips `.pgf`
+  inputs. Every figure also gets `fig/<name>.svg`, and PNGs keep their
+  transparency (`pdftocairo -transp`). `watch.py` adds figure files to the
+  render key, so a regenerated plot refreshes the preview even when the aux
+  file is unchanged.
+- Figure viewer (`manuscript.js`, `style.css`): a click anywhere in a figure,
+  except its links and margin notes, or Enter on a focused figure image,
+  opens it enlarged in a modal lightbox. It shows the vector copy, falling back
+  to the PNG, with the caption below. Zoom with the buttons, `+`/`-`/`0`/`1`,
+  Ctrl/⌘ + wheel or a pinch, and double-click; drag to pan. Esc, × or a
+  backdrop click closes it, and focus returns to where it was. The open figure
+  is kept in `sessionStorage`, so it reopens after the live preview reloads.
+  A click that ends a text selection does not open it, so the preview's Ask
+  keeps working.
+- Reference popups (`manuscript.js`, `style.css`): citations and section or
+  appendix references get the same 1 s hover (or keyboard focus) preview as
+  equation references. A citation shows its bibliography entry, with the DOI
+  opening in a new tab; a section reference shows the heading and the
+  section's first paragraph (looking into its first subsection when the
+  section opens with one). The popup stays open while the pointer is over it,
+  so its links can be clicked; links inside it open no popups of their own.
+- Preview Ask (`preview/preview.js`): Enter sends the question and closes the
+  box, Shift+Enter starts a new line, Esc clears and closes; Enter with
+  manuscript text selected opens the box. A short notice confirms the queued
+  question instead of the panel's text.
+- Typography follows the article class. Title, authors and affiliations are
+  centred at `\LARGE`/`\large`, with affiliations in italic. Section and
+  subsection heads are bold at `\Large`/`\large`. Run-in `\paragraph` heads
+  are bold. The abstract title is centred, bold and `\small`. tex4ht font
+  classes (`cmbx-*`, `cmti-*`, `cmtt-*`, ...) get their weight, slant and family,
+  so `\textbf` and `\emph` appear as they do in the PDF.
+- Tables match booktabs. `render_manuscript.py` (`tabular_rules`) copies
+  tex4ht's `\toprule`/`\midrule`/`\bottomrule` from its discarded stylesheet
+  onto the rows as classes. It merges each run of `\cmidrule` rows into one row
+  of trimmed rules and drops tex4ht's trailing empty row. Float tabulars are
+  centred at text size, with booktabs rule spacing and no cell borders.
+- Tests: `tabular_rules` on tex4ht booktabs output; PGF figure mapping, section discovery past `.pgf` inputs, and the
+  self-contained `.pgf` header.
+
 # v0.7.0 — live preview with Ask; lists, abstract, captions and broken formulas line for line
 
 - Add `tools/preprint_site/watch.py`: a local live preview of the HTML preprint

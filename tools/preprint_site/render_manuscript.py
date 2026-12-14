@@ -12,7 +12,10 @@ Writes, under site/manuscript/ (committed, so CI needs no TeX):
               <div class="eqblock" id="eq:..."> blocks and every label carries an
               element id equal to its LaTeX label
   meta.json   title, author, label -> number map, figure list, MathJax macros
-  fig/*.png   figures rasterized from the build PDFs
+  fig/*.png   figures rasterized from the build PDFs, and fig/*.svg vector
+              copies for the enlarged figure view; a matplotlib PGF figure
+              (\import{dir/}{x.pgf} or \input{x.pgf}) is taken from the
+              x.pdf that texfig.save() writes beside it
 
 Equation numbers are taken from the PDF build's main.aux and inserted as \\tag,
 so the HTML numbering always matches the PDF.
@@ -51,6 +54,8 @@ def active_sections(main: str) -> list[str]:
 
     def walk(text: str) -> None:
         for name in re.findall(r"\\(?:input|include)\{([^}]+)\}", text):
+            if name.endswith(".pgf"):   # a matplotlib figure, not a section
+                continue
             name = name[:-4] if name.endswith(".tex") else name
             if name == MACROS or name in seen:
                 continue
@@ -59,6 +64,21 @@ def active_sections(main: str) -> list[str]:
 
     walk(main)
     return seen
+
+
+def figure_files(sections: list[str]) -> list[Path]:
+    """Graphics the sections include: each PDF, and each PGF figure with its PDF."""
+    files: list[Path] = []
+    for name in sections:
+        try:
+            text = (ROOT / f"{name}.tex").read_text()
+        except FileNotFoundError:
+            continue
+        for m in re.finditer(r"\\import\{([^}]*)\}\{([^}]+\.pgf)\}|\\input\{([^}]+\.pgf)\}", text):
+            spec = f"{m.group(1).rstrip('/')}/{m.group(2)}" if m.group(2) else m.group(3)
+            files += [ROOT / spec, (ROOT / spec).with_suffix(".pdf")]
+        files += [ROOT / f for f in re.findall(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+\.pdf)\}", text)]
+    return files
 
 
 def aux_labels() -> dict[str, str]:
@@ -98,15 +118,39 @@ def rasterize(spec: str, opts: str, stage: Path, fig_out: Path) -> str:
     page_no = int(page.group(1)) if page else 1
     stem = src.stem + (f"-p{page_no}" if page else "")
     png = fig_out / f"{stem}.png"
+    svg = fig_out / f"{stem}.svg"
     if not png.exists() or png.stat().st_mtime < src.stat().st_mtime:
         subprocess.run(
-            ["pdftocairo", "-png", "-r", "170", "-f", str(page_no), "-l", str(page_no),
+            ["pdftocairo", "-png", "-transp", "-r", "170", "-f", str(page_no), "-l", str(page_no),
              "-singlefile", str(src), str(png.with_suffix(""))],
             check=True,
         )
+    # A vector copy for the enlarged view (manuscript.js opens it in place of the PNG).
+    if not svg.exists() or svg.stat().st_mtime < src.stat().st_mtime:
+        subprocess.run(["pdftocairo", "-svg", "-f", str(page_no), "-l", str(page_no),
+                        str(src), str(svg)], check=True)
     shutil.copy(png, stage / "fig" / png.name)
     subprocess.run(["extractbb", png.name], cwd=stage / "fig", check=True)
     return f"fig/{png.name}"
+
+
+def pgf_figure(spec: str) -> tuple[str, str]:
+    """The PDF beside a matplotlib PGF figure, and its printed width option.
+
+    texfig.save() writes x.pgf and x.pdf from one TeX typesetting, at the
+    printed size, so the PDF is the figure exactly as the manuscript sets it.
+    """
+    pgf = ROOT / spec
+    pdf = pgf.with_suffix(".pdf")
+    if not pdf.is_file():
+        sys.exit(f"render_manuscript: {spec} has no {pdf.name} beside it; "
+                 "re-run its generator with texfig.save()")
+    if pgf.is_file() and pdf.stat().st_mtime < pgf.stat().st_mtime - 1:
+        sys.exit(f"render_manuscript: {pdf.relative_to(ROOT)} is older than {spec}; "
+                 "re-run its generator with texfig.save()")
+    info = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, check=True).stdout
+    width_bp = float(re.search(r"Page size:\s+([\d.]+)", info).group(1))
+    return str(pdf.relative_to(ROOT)), f"width={width_bp * 72.27 / 72:.2f}pt"
 
 
 def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list) -> str:
@@ -127,10 +171,22 @@ def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list
 
     def graphic(m: re.Match) -> str:
         path = rasterize(m.group(2), m.group(1), stage, OUT / "fig")
-        figures.append({"source": m.group(2), "png": path})
+        figures.append({"source": m.group(2), "png": path, "svg": path[:-4] + ".svg"})
         opts = re.sub(r"page=\d+,?", "", m.group(1) or "").strip(",")
         return f"\\includegraphics[{opts}]{{{path}}}" if opts else f"\\includegraphics{{{path}}}"
 
+    # matplotlib PGF figures: \import{dir/}{x.pgf} or \input{x.pgf}, paths from the root.
+    def pgf(m: re.Match) -> str:
+        if m.group(2):
+            spec = f"{m.group(1).rstrip('/')}/{m.group(2)}" if m.group(1) else m.group(2)
+        else:
+            spec = m.group(3)
+        pdf, width = pgf_figure(spec)
+        path = rasterize(pdf, "", stage, OUT / "fig")
+        figures.append({"source": spec, "pdf": pdf, "png": path, "svg": path[:-4] + ".svg"})
+        return f"\\includegraphics[{width}]{{{path}}}"
+
+    text = re.sub(r"\\import\{([^}]*)\}\{([^}]+\.pgf)\}|\\input\{([^}]+\.pgf)\}", pgf, text)
     return re.sub(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+\.pdf)\}", graphic, text)
 
 
@@ -251,6 +307,80 @@ def postprocess(raw: str, title: str) -> str:
     return body
 
 
+def tabular_rules(body: str, css: str) -> str:
+    """Carry booktabs rules from tex4ht's stylesheet into the tables.
+
+    tex4ht writes \\toprule, \\midrule and \\bottomrule as `tr#TBL-t-r- {border-...}`
+    rules in its own CSS, which the site does not use, and each \\cmidrule as a
+    bordered cell in a row of its own. Mark each ruled row with a class (rt-/rb-
+    for a rule above/below, heavy or light), replace every run of \\cmidrule rows
+    with one row of trimmed rules, and drop the empty row tex4ht ends a table with."""
+    rules: dict[str, list[tuple[str, float]]] = {}
+    for m in re.finditer(r"\b(tr|td)#(TBL-[\d-]+)\s*\{\s*border-(top|bottom)\s*:\s*([\d.]+)em", css):
+        rules.setdefault(m.group(2), []).append((m.group(3), float(m.group(4))))
+
+    def table(m: re.Match) -> str:
+        html = m.group(0)
+        ncols = len(re.findall(r"<col\b", html))
+        widths = [w for k, v in rules.items() if k.startswith(m.group(1) + "-") and k.endswith("-")
+                  for _, w in v]
+        heavy = max(widths, default=0)
+        rows = list(re.finditer(r"<tr\b[^>]*>.*?</tr>", html, re.S))
+        out, pos, cmid, last = [], 0, [], -1
+
+        def flush() -> None:
+            nonlocal cmid
+            if cmid:
+                cells, col = [], 1
+                spans = dict(cmid)
+                while col <= ncols:
+                    if col in spans:
+                        cells.append(f'<td colspan="{spans[col]}"><span class="cmid"></span></td>')
+                        col += spans[col]
+                    else:
+                        cells.append("<td></td>")
+                        col += 1
+                out.append('<tr class="cmidrules">' + "".join(cells) + "</tr>")
+                cmid = []
+
+        def mark(text: str, classes: list[str]) -> str:
+            if not classes:
+                return text
+            have = re.match(r'<tr\b[^>]*?\sclass="([^"]*)"', text)
+            if have:
+                return text.replace(have.group(0), have.group(0)[:-1] + " " + " ".join(classes) + '"', 1)
+            return re.sub(r"^<tr\b", f'<tr class="{" ".join(classes)}"', text)
+
+        for i, row in enumerate(rows):
+            out.append(html[pos:row.start()])
+            pos = row.end()
+            text = row.group(0)
+            rid = re.search(r'\bid="(TBL-[\d-]+)"', text)
+            classes = [f"r{side[0]}-{'heavy' if w >= .8 * heavy else 'light'}"
+                       for side, w in rules.get(rid.group(1) if rid else "", [])]
+            empty = not re.sub(r"<[^>]+>|\s", "", text)
+            if empty and "cmidrule" in text:
+                for cell in re.finditer(r'<td\b([^>]*)\bid="TBL-\d+-\d+-(\d+)"[^>]*>(.*?)</td>', text, re.S):
+                    if "cmidrule" in cell.group(3):
+                        span = re.search(r'colspan="(\d+)"', cell.group(1))
+                        cmid.append((int(cell.group(2)), int(span.group(1)) if span else 1))
+                continue
+            flush()
+            if empty and i == len(rows) - 1:
+                # tex4ht's closing empty row: a rule above it is the bottom rule of the row before.
+                tops = ["rb-" + c[3:] for c in classes if c.startswith("rt-")]
+                if last >= 0:
+                    out[last] = mark(out[last], tops)
+                continue
+            last = len(out)
+            out.append(mark(text, classes))
+        flush()
+        out.append(html[pos:])
+        return "".join(out)
+
+    return re.sub(r'<table id="(TBL-\d+)"[^>]*>.*?</table>', table, body, flags=re.S)
+
+
 # htlatex's own driver line: load tex4ht with the given config, then read the file.
 HTLATEX_PREFIX = '\\makeatletter\\def\\HCode{\\futurelet\\HCode\\HChar}\\def\\HChar{\\ifx"\\HCode\\def\\HCode"##1"{\\Link##1}\\expandafter\\HCode\\else\\expandafter\\Link\\fi}\\def\\Link#1.a.b.c.{\\g@addto@macro\\@documentclasshook{\\RequirePackage[#1,html]{tex4ht}}\\let\\HCode\\documentstyle\\def\\documentstyle{\\let\\documentstyle\\HCode\\expandafter\\def\\csname tex4ht\\endcsname{#1,html}\\def\\HCode####1{\\documentstyle[tex4ht,}\\@ifnextchar[{\\HCode}{\\documentstyle[tex4ht]}}}\\makeatother\\HCode '
 
@@ -356,6 +486,8 @@ def main() -> int:
             return 1
         errors = re.findall(r"^! .*", (stage / "main.log").read_text(errors="replace"), re.M)
         body = postprocess(html_file.read_text(errors="replace"), title)
+        css_file = stage / "main.css"
+        body = tabular_rules(body, css_file.read_text(errors="replace") if css_file.exists() else "")
         unresolved = body.count("??")
         body, doi_links = link_dois(body, bib_dois((ROOT / CONFIG["bib"]).read_text() if (ROOT / CONFIG["bib"]).exists() else ""))
 

@@ -136,10 +136,29 @@
         "live preview",
         "html preview",
         "preview question",
-        "ask_inbox"
+        "ask_inbox",
+        "figure lightbox",
+        "enlarge figure"
       ],
       "skills": [
         "preprint-companion-site"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "matplotlib",
+        "pgf figure",
+        "plot",
+        "figure font",
+        "figure fonts",
+        "make a figure",
+        "regenerate figure",
+        "texfig",
+        "chart"
+      ],
+      "skills": [
+        "matplotlib-pgf-figures"
       ],
       "profiles": []
     },

@@ -33,6 +33,19 @@ extra edits, reviews, simulations, or permission requests. Read the named
 - Repeated review rounds or fixes that introduce replacement findings:
   `review-cycle-convergence-controller`, alongside the local acceptance rule.
 
+## Figures
+
+Draw every plot with matplotlib and export it to PGF with
+`tools/figures/texfig.py`, following the `matplotlib-pgf-figures` skill. Each
+figure is made at its printed width, with a transparent background, and its
+text is set by the paper's own TeX engine in the document's fonts. Include it
+unscaled with `\import{<dir>/}{<name>.pgf}` (packages `pgf` and `import`).
+Do not add `\includegraphics` of matplotlib PDFs or PNGs. Before calling a
+figure done, run `texfig.py --audit` and report any figure that does not
+conform. The HTML preprint and the live preview show the same typesetting,
+taken from the PDF that `texfig.save()` writes beside each PGF. Clicking a
+figure there opens it enlarged.
+
 ## Live HTML preview
 
 When a preview watcher runs (`tools/preprint_site/watch.py`; its address is in

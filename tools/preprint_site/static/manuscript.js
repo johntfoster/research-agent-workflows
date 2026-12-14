@@ -268,30 +268,85 @@
     if (btn) { if (!new URLSearchParams(location.search).get("noscroll")) host.scrollIntoView({ block: "center" }); btn.click(); }
   }
 
-  // Equation reference links: hovering 1 s shows the equation in a popup.
-  const HOVER_MS = 1000, LEAVE_MS = 250;
+  // Reference popups: hovering a reference link for 1 s (or focusing it) shows
+  // what it points to. Equation references show the equation; citations show
+  // the bibliography entry, with its DOI opening in a new tab; section and
+  // appendix references show the heading and the section's first paragraph.
+  // The popup stays open while the pointer is over it, so its links can be used.
+  const HOVER_MS = 1000, LEAVE_MS = 300;
   const pop = document.createElement("div");
-  pop.className = "eqpop"; pop.setAttribute("role", "tooltip"); pop.hidden = true;
+  pop.className = "eqpop"; pop.id = "eqpop"; pop.setAttribute("role", "tooltip"); pop.hidden = true;
   document.body.append(pop);
   let showTimer = 0, hideTimer = 0, popFor = null;
+  const REF = "a.eqref, .cite a[href^='#'], a[href^='#'][data-ref='sec']";
+  const targetOf = a => a.hash && document.getElementById(decodeURIComponent(a.hash.slice(1)));
+  // Mark section and appendix references: tex4ht links them to the anchor in the heading.
+  for (const a of article.querySelectorAll("a[href^='#']:not(.eqref)")) {
+    if (a.closest(".cite, .mnote")) continue;
+    const t = targetOf(a);
+    if (t && t.closest("h2, h3, h4, h5, h6") && !t.closest(".likesectionHead, .abstracttitle")) a.dataset.ref = "sec";
+  }
+  // A copy for the popup: no ids (they would duplicate), no margin notes, and
+  // PDF-line spans flattened back into running text.
+  function copyOf(el) {
+    const c = el.cloneNode(true);
+    c.removeAttribute("id");
+    c.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
+    c.querySelectorAll("aside.mnote, .lbl").forEach(x => x.remove());
+    c.classList.remove("tex-lines", "tl-measure", "mnote-host");
+    c.removeAttribute("style");
+    return c;
+  }
+  const headOf = text => { const h = document.createElement("div"); h.className = "eqpop-head"; h.textContent = text; return h; };
+  function equationPop(a) {
+    const el = targetOf(a);
+    const math = el && (el.closest(".eqblock") || el).querySelector("mjx-container");
+    return math && [headOf(`Equation ${a.textContent.trim()}`), copyOf(math)];
+  }
+  function citationPop(a) {
+    const anchor = targetOf(a), entry = anchor && anchor.closest(".bibitem");
+    if (!entry) return null;
+    const body = copyOf(entry);
+    body.className = "pop-bib";
+    body.querySelector(".biblabel")?.remove();
+    for (const link of body.querySelectorAll("a[href]")) {
+      if (link.getAttribute("href").startsWith("#")) continue;
+      link.target = "_blank"; link.rel = "noopener";
+    }
+    return [headOf(`Reference [${a.textContent.trim()}]`), body];
+  }
+  function sectionPop(a) {
+    const heading = targetOf(a)?.closest("h2, h3, h4, h5, h6");
+    if (!heading) return null;
+    const level = +heading.tagName[1];
+    const mark = heading.querySelector(".titlemark")?.textContent.trim() || a.textContent.trim();
+    const title = [...heading.childNodes].filter(n => !(n.nodeType === 1 && n.matches(".titlemark")))
+      .map(n => n.textContent).join("").replace(/\s+/g, " ").trim();
+    const kind = /^[A-Z](\.|$)/.test(mark) ? "Appendix" : "Section";
+    // The first paragraph with text, looking into subsections if the section opens with one.
+    let para = null;
+    for (let n = heading.nextElementSibling; n; n = n.nextElementSibling) {
+      const h = n.matches("h1, h2, h3, h4, h5, h6") ? +n.tagName[1] : 0;
+      if (h && h <= level) break;
+      if (n.matches("p") && n.textContent.replace(/\s+/g, "").length) { para = n; break; }
+    }
+    const t = document.createElement("div");
+    t.className = "pop-title"; t.textContent = title;
+    const out = [headOf(`${kind} ${mark}`), t];
+    if (para) { const p = copyOf(para); p.className = "pop-para"; out.push(p); }
+    return out;
+  }
   function showPop(a) {
-    const el = document.getElementById(decodeURIComponent(a.hash.slice(1)));
-    const target = el && (el.closest(".eqblock") || el);
-    const math = target && target.querySelector("mjx-container");
-    if (!math) return;
-    const copy = math.cloneNode(true);
-    copy.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
-    copy.removeAttribute("id");
-    const head = document.createElement("div");
-    head.className = "eqpop-head";
-    head.textContent = `Equation ${a.textContent.trim()}`;
-    pop.replaceChildren(head, copy);
+    const parts = a.matches(".eqref") ? equationPop(a) : a.closest(".cite") ? citationPop(a) : sectionPop(a);
+    if (!parts) return;
+    pop.replaceChildren(...parts);
+    pop.classList.toggle("textpop", !a.matches(".eqref"));
+    pop.scrollTop = 0;
     pop.hidden = false; popFor = a;
     a.setAttribute("aria-describedby", "eqpop");
-    pop.id = "eqpop";
     // Place below the link, or above it when there is no room; keep inside the window.
     const r = a.getBoundingClientRect();
-    const w = Math.min(pop.scrollWidth, window.innerWidth - 16);
+    const w = Math.min(pop.offsetWidth, window.innerWidth - 16);
     const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
     const below = r.bottom + 6, h = pop.offsetHeight;
     const top = below + h > window.innerHeight - 8 && r.top - 6 - h > 8 ? r.top - 6 - h : below;
@@ -314,18 +369,29 @@
     clearTimeout(hideTimer);
     hideTimer = setTimeout(hidePop, LEAVE_MS);
   }
+  // Links inside the popup (a DOI, a reference in a section's paragraph) do not open popups of their own.
+  const refAt = el => !el.closest(".eqpop") && el.closest(REF);
   document.addEventListener("mouseover", e => {
-    const a = e.target.closest("a.eqref");
+    const a = refAt(e.target);
     if (a) arm(a); else if (e.target.closest(".eqpop")) clearTimeout(hideTimer);
   });
   document.addEventListener("mouseout", e => {
-    const from = e.target.closest("a.eqref, .eqpop");
+    const from = e.target.closest(".eqpop") || refAt(e.target);
     if (from && !from.contains(e.relatedTarget)) disarm();
   });
-  document.addEventListener("focusin", e => { const a = e.target.closest("a.eqref"); if (a) arm(a); });
-  document.addEventListener("focusout", e => { if (e.target.closest("a.eqref")) disarm(); });
+  document.addEventListener("focusin", e => {
+    const a = refAt(e.target);
+    if (a) arm(a); else if (e.target.closest(".eqpop")) clearTimeout(hideTimer);
+  });
+  document.addEventListener("focusout", e => {
+    if ((refAt(e.target) || e.target.closest(".eqpop")) && !pop.contains(e.relatedTarget)) disarm();
+  });
   document.addEventListener("keydown", e => { if (e.key === "Escape") hidePop(); });
   window.addEventListener("resize", hidePop);
+  // Following a link: close the popup (a DOI opens in a new tab; others navigate).
+  document.addEventListener("click", e => {
+    if (e.target.closest(REF) || (e.target.closest(".eqpop a[href^='#']"))) hidePop();
+  });
 
   // Equation reference links: scroll and flash the target block.
   document.addEventListener("click", e => {
@@ -339,4 +405,182 @@
     target.classList.remove("target-flash"); void target.offsetWidth; target.classList.add("target-flash");
     history.replaceState(null, "", a.hash);
   });
+})();
+
+// Figures: a click anywhere in a figure opens it enlarged in a lightbox, drawn
+// from the vector copy (fig/<name>.svg) when there is one. Zoom with the
+// buttons, + / - / 0, Ctrl or ⌘ + wheel (or a pinch) and double-click; drag to
+// pan; Esc, × or a click on the backdrop closes it. The open figure is kept
+// across the live preview's reloads, so a regenerated plot reappears in place.
+(function () {
+  const figures = () => [...document.querySelectorAll("article .figure")].filter(f => f.querySelector("img"));
+  if (!figures().length) return;
+  const KEY = "preprint-site.lightbox";
+  const box = document.createElement("div");
+  box.className = "lightbox"; box.hidden = true;
+  box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true");
+  box.innerHTML = `
+    <div class="lb-bar">
+      <span class="lb-title"></span>
+      <button type="button" data-z="out" title="Zoom out (−)">−</button>
+      <span class="lb-zoom" aria-live="polite"></span>
+      <button type="button" data-z="in" title="Zoom in (+)">+</button>
+      <button type="button" data-z="fit" title="Fit to window (0)">Fit</button>
+      <button type="button" data-z="one" title="Printed size (1)">1:1</button>
+      <a class="lb-open" target="_blank" rel="noopener" title="Open the image in a new tab">Open</a>
+      <button type="button" class="lb-close" title="Close (Esc)" aria-label="Close">×</button>
+    </div>
+    <div class="lb-stage"><div class="lb-canvas"></div></div>
+    <div class="lb-caption"></div>`;
+  document.body.append(box);
+  const stage = box.querySelector(".lb-stage"), canvas = box.querySelector(".lb-canvas");
+  const zoomLabel = box.querySelector(".lb-zoom");
+  let imgs = [], base = [], scale = 1, fitScale = 1, lastFocus = null, current = null;
+
+  const keyOf = fig => fig.querySelector(".lbl[id]")?.id || `#${figures().indexOf(fig)}`;
+  const figOf = key => key.startsWith("#") ? figures()[+key.slice(1)]
+    : document.getElementById(key)?.closest(".figure");
+
+  function layout(anchor) {
+    // Keep the point under `anchor` (client x, y) fixed while the scale changes.
+    const r = stage.getBoundingClientRect();
+    const ax = anchor ? anchor[0] - r.left : r.width / 2, ay = anchor ? anchor[1] - r.top : r.height / 2;
+    const fx = (stage.scrollLeft + ax) / Math.max(canvas.offsetWidth, 1);
+    const fy = (stage.scrollTop + ay) / Math.max(canvas.offsetHeight, 1);
+    imgs.forEach((im, i) => { im.style.width = `${base[i][0] * scale}px`; im.style.height = `${base[i][1] * scale}px`; });
+    stage.scrollLeft = fx * canvas.offsetWidth - ax;
+    stage.scrollTop = fy * canvas.offsetHeight - ay;
+    zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+    stage.classList.toggle("pannable", stage.scrollWidth > stage.clientWidth + 1 || stage.scrollHeight > stage.clientHeight + 1);
+  }
+  function fit() {
+    const pad = 32, gap = 16;
+    const w = Math.max(...base.map(b => b[0])), h = base.reduce((s, b) => s + b[1], 0) + gap * (base.length - 1);
+    fitScale = Math.min((stage.clientWidth - pad) / w, (stage.clientHeight - pad) / h);
+    scale = fitScale; layout();
+  }
+  function zoom(f, anchor) { scale = Math.min(12, Math.max(0.1, scale * f)); layout(anchor); }
+
+  function open(fig) {
+    current = fig; lastFocus = document.activeElement;
+    const src = [...fig.querySelectorAll("img")];
+    // Printed size: tex4ht sets width/height to the size in TeX points; 1 pt = 4/3 px.
+    base = src.map(im => {
+      const w = +im.getAttribute("width") || im.naturalWidth, h = +im.getAttribute("height") || im.naturalHeight;
+      return [w * 4 / 3, h * 4 / 3];
+    });
+    imgs = src.map(im => {
+      const big = new Image();
+      big.alt = im.alt || "figure"; big.draggable = false;
+      const png = im.getAttribute("src");
+      const svg = /\.png$/i.test(png) ? png.replace(/\.png$/i, ".svg") : png;
+      big.onerror = () => { big.onerror = null; big.src = png; };
+      big.src = svg;
+      return big;
+    });
+    canvas.replaceChildren(...imgs);
+    box.querySelector(".lb-open").href = imgs[0].src;
+    imgs[0].addEventListener("error", () => { box.querySelector(".lb-open").href = imgs[0].getAttribute("src"); });
+    const cap = fig.querySelector(".caption");
+    const capCopy = cap ? cap.cloneNode(true) : document.createElement("div");
+    capCopy.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+    box.querySelector(".lb-caption").replaceChildren(...capCopy.childNodes);
+    box.querySelector(".lb-title").textContent = cap?.querySelector(".id")?.textContent.replace(/:\s*$/, "") || "Figure";
+    box.hidden = false;
+    document.documentElement.classList.add("lightbox-open");
+    fit(); stage.scrollTo(0, 0);
+    box.querySelector(".lb-close").focus({ preventScroll: true });
+    try { sessionStorage.setItem(KEY, keyOf(fig)); } catch (_) { /* storage off */ }
+  }
+  function close() {
+    if (box.hidden) return;
+    box.hidden = true; current = null;
+    document.documentElement.classList.remove("lightbox-open");
+    canvas.replaceChildren();
+    try { sessionStorage.removeItem(KEY); } catch (_) { /* storage off */ }
+    if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+  }
+
+  // Open: any click in a figure, except on its links, buttons and margin notes,
+  // and not when the click ends a text selection (the preview's Ask uses those).
+  document.addEventListener("click", e => {
+    if (e.button !== 0 || e.defaultPrevented) return;
+    const fig = e.target.closest("article .figure");
+    if (!fig || !fig.querySelector("img") || e.target.closest("a, button, input, textarea, .mnote")) return;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && fig.contains(sel.anchorNode)) return;
+    open(fig);
+  });
+  figures().forEach(fig => {
+    fig.classList.add("zoomable");
+    fig.querySelectorAll("img").forEach(im => {
+      im.tabIndex = 0; im.setAttribute("role", "button");
+      im.setAttribute("aria-label", "Enlarge figure"); im.title = "Click to enlarge";
+    });
+  });
+  document.addEventListener("keydown", e => {
+    if (box.hidden) {
+      const fig = e.target.closest && e.target.closest("article .figure");
+      if (fig && e.target.matches("img") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(fig); }
+      return;
+    }
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+    if (e.target.closest && e.target.closest("input, textarea, [contenteditable]")) return;
+    if (e.key === "+" || e.key === "=") zoom(1.25);
+    else if (e.key === "-" || e.key === "_") zoom(0.8);
+    else if (e.key === "0") fit();
+    else if (e.key === "1") { scale = 1; layout(); }
+    else if (e.key === "Tab") {   // keep focus inside the dialog
+      const f = [...box.querySelectorAll("button, a[href]")];
+      const i = f.indexOf(document.activeElement);
+      e.preventDefault(); f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+    }
+  }, true);
+
+  box.querySelector(".lb-bar").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.classList.contains("lb-close")) close();
+    else if (b.dataset.z === "in") zoom(1.25);
+    else if (b.dataset.z === "out") zoom(0.8);
+    else if (b.dataset.z === "fit") fit();
+    else if (b.dataset.z === "one") { scale = 1; layout(); }
+  });
+  // Backdrop: a click outside the figure itself closes (not after a drag).
+  let drag = null, moved = false;
+  stage.addEventListener("click", e => { if (!moved && !e.target.closest("img")) close(); });
+  box.querySelector(".lb-caption").addEventListener("click", e => { if (e.target === e.currentTarget) close(); });
+  stage.addEventListener("dblclick", e => {
+    if (!e.target.closest("img")) return;
+    if (scale > fitScale * 1.05) fit(); else zoom(2.5 / Math.max(scale / fitScale, 1), [e.clientX, e.clientY]);
+  });
+  stage.addEventListener("wheel", e => {
+    if (!(e.ctrlKey || e.metaKey)) return;   // plain wheel scrolls; Ctrl/⌘ or a pinch zooms
+    e.preventDefault();
+    zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.002)), [e.clientX, e.clientY]);
+  }, { passive: false });
+  stage.addEventListener("pointerdown", e => {
+    moved = false;
+    if (e.button !== 0 || !stage.classList.contains("pannable")) return;
+    drag = { x: e.clientX, y: e.clientY, l: stage.scrollLeft, t: stage.scrollTop, id: e.pointerId };
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!moved && Math.hypot(dx, dy) > 4) { moved = true; stage.setPointerCapture(e.pointerId); stage.classList.add("dragging"); }
+    if (moved) { stage.scrollLeft = drag.l - dx; stage.scrollTop = drag.t - dy; }
+  });
+  const endDrag = () => { drag = null; stage.classList.remove("dragging"); };
+  stage.addEventListener("pointerup", endDrag);
+  stage.addEventListener("pointercancel", endDrag);
+  window.addEventListener("resize", () => { if (!box.hidden && Math.abs(scale - fitScale) < 1e-6) fit(); });
+
+  // Reopen after a live-preview reload (same tab, same figure).
+  try {
+    const key = sessionStorage.getItem(KEY);
+    const fig = key && figOf(key);
+    if (fig) (window.MathJax?.startup?.promise || Promise.resolve()).then(() => open(fig));
+    else if (key) sessionStorage.removeItem(KEY);
+  } catch (_) { /* storage off */ }
+  window.preprintLightbox = { open, close, get current() { return current; } };
 })();

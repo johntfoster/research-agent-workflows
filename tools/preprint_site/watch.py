@@ -138,7 +138,12 @@ def hold_active(out: Path) -> bool:
 def render_inputs_key(build_dir: Path, main: str) -> str:
     """Everything the manuscript render reads. Same key, same render: skip it."""
     h = hashlib.sha256()
-    files = tex_sources() + [build_dir / f"{main}.aux", build_dir / f"{main}.bbl"]
+    import render_manuscript as rm
+    sources = tex_sources()
+    files = sources + [build_dir / f"{main}.aux", build_dir / f"{main}.bbl"]
+    # Figures: a regenerated plot changes the page without changing the aux.
+    files += rm.figure_files([str(p.relative_to(ROOT))[:-4] for p in sources
+                              if p.suffix == ".tex" and p.is_relative_to(ROOT)])
     files += [TOOLS / n for n in ("render_manuscript.py", "texbreaks.py", "texbreaks.lua", "siteconfig.py")]
     files.append(SITE / "site.json")
     for p in files:

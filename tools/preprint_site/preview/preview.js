@@ -62,7 +62,7 @@
   panel.innerHTML = `
     <blockquote class="pa-quote"></blockquote>
     <div class="pa-where"></div>
-    <textarea rows="3" placeholder="Your question about this passage (Ctrl+Enter sends)"></textarea>
+    <textarea rows="3" placeholder="Your question about this passage (Enter sends, Shift+Enter new line, Esc closes)"></textarea>
     <div class="pa-row"><button type="button" class="pa-send">Send to agent</button>
       <button type="button" class="pa-cancel">Cancel</button><span class="pa-note"></span></div>`;
   document.body.appendChild(panel);
@@ -144,9 +144,15 @@
   });
 
   button.addEventListener("mousedown", (ev) => ev.preventDefault());   // keep the selection
-  button.addEventListener("click", () => {
+  // A selection inside the manuscript, or null.
+  function articleSelection() {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed) return;
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !article.contains(sel.anchorNode)) return null;
+    return sel;
+  }
+  function openPanel() {
+    const sel = articleSelection();
+    if (!sel) return;
     const range = sel.getRangeAt(0);
     const ctx = context(range);
     pending = { text: selectionText(range), section: ctx.section, equation: ctx.equation, page: location.pathname };
@@ -158,7 +164,23 @@
     button.hidden = true;
     box.value = "";
     box.focus();
-  });
+  }
+  button.addEventListener("click", openPanel);
+  function closePanel() { panel.hidden = true; pending = null; box.value = ""; note.textContent = ""; }
+
+  // A short confirmation after the panel closes on sending.
+  const toast = document.createElement("div");
+  toast.id = "preview-ask-toast";
+  toast.hidden = true;
+  Object.assign(toast.style, { position: "fixed", bottom: "1rem", left: "50%", transform: "translateX(-50%)",
+    maxWidth: "36rem", padding: "0.5rem 0.8rem", borderRadius: "6px", background: "#222", color: "#fff",
+    font: "0.85rem/1.35 system-ui, sans-serif", zIndex: "10000", boxShadow: "0 2px 8px rgba(0,0,0,.3)" });
+  document.body.appendChild(toast);
+  let toastTimer = null;
+  function showToast(text) {
+    toast.textContent = text; toast.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 5000);
+  }
 
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* webview without clipboard permission */ }
@@ -180,18 +202,28 @@
       const q = await res.json();
       const copied = await copy(q.prompt);
       const loc = q.source ? ` (${q.source.file}:${q.source.lines[0]})` : "";
-      note.textContent = `queued #${q.id}${loc}. ${copied ? "Prompt copied: paste it in any agent's chat, or" : "In"} ` +
-        "Claude Code just send a message and it arrives with it.";
-      pending = null;
-      setTimeout(() => { if (!pending) panel.hidden = true; }, 6000);
+      closePanel();
+      showToast(`Question #${q.id}${loc} sent to the agent${copied ? "; prompt also copied to the clipboard" : ""}.`);
     } catch (e) {
       note.textContent = "could not reach the preview server: " + e.message;
     }
   }
   panel.querySelector(".pa-send").addEventListener("click", send);
-  panel.querySelector(".pa-cancel").addEventListener("click", () => { panel.hidden = true; pending = null; });
+  panel.querySelector(".pa-cancel").addEventListener("click", closePanel);
+  // In the box: Enter sends and closes, Shift+Enter starts a new line, Esc clears and closes.
   box.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send(); }
-    if (ev.key === "Escape") { panel.hidden = true; pending = null; }
+    if (ev.isComposing) return;
+    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); }
+    else if (ev.key === "Escape") { ev.preventDefault(); closePanel(); }
+  });
+  // Elsewhere: Enter with manuscript text selected opens the box; Esc closes an open box.
+  document.addEventListener("keydown", (ev) => {
+    if (ev.isComposing || ev.target === box) return;
+    if (ev.key === "Escape" && !panel.hidden) { ev.preventDefault(); closePanel(); return; }
+    if (ev.key !== "Enter" || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey || !panel.hidden) return;
+    if (ev.target.closest && ev.target.closest("input, textarea, select, button, a, [contenteditable]")) return;
+    if (!articleSelection()) return;
+    ev.preventDefault();
+    openPanel();
   });
 })();

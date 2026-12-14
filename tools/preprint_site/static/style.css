@@ -54,25 +54,59 @@ article { width: var(--text-w); }
   border: 1px solid var(--rule); border-radius: 3px;
   padding: .5rem .75rem; margin-bottom: 2rem; background: #fff;
 }
-header.paper-head h1 { font-weight: 400; font-size: 2.1rem; line-height: 1.2; margin: 0 0 .6rem; }
-header.paper-head .byline { font-style: italic; margin: 0 0 .4rem; }
-header.paper-head .links { font-family: var(--sans); font-size: .82rem; margin-bottom: 2rem; }
-header.paper-head .links a { margin-right: 1rem; }
+/* Title block, headings and tables follow LaTeX's article class at 11pt:
+   sizes are relative to \normalsize (10.95pt), so they track the body text in
+   both PDF-line and reflow modes. */
+header.paper-head, header.paper-head p { text-align: center; }
+header.paper-head h1 { font-weight: 400; font-size: 1.578em; line-height: 1.25; margin: 1.2em 0 .9em; } /* \LARGE */
+header.paper-head .byline { font-size: 1.096em; margin: 0 0 .5em; }                              /* \large */
+header.paper-head .links { font-family: var(--sans); font-size: .82rem; margin: 1.2rem 0 2rem; }
+header.paper-head .links a { margin: 0 .5rem; }
 
-article h3, article .sectionHead { font-weight: 400; font-size: 1.45rem; margin: 2.6rem 0 .8rem; }
-article h4, article .subsectionHead { font-weight: 400; font-style: italic; font-size: 1.15rem; margin: 2rem 0 .6rem; }
-article h5, article .subsubsectionHead { font-weight: 600; font-size: 1rem; margin: 1.4rem 0 .4rem; }
-article .titlemark { color: var(--muted); margin-right: .35rem; }
+article h3, article .sectionHead, article .likesectionHead {
+  font-weight: 700; font-size: 1.315em; line-height: 1.25; margin: 3.5ex 0 2ex; text-align: left; } /* \Large\bfseries */
+article h4, article .subsectionHead {
+  font-weight: 700; font-size: 1.096em; line-height: 1.25; margin: 3.25ex 0 1.5ex; }                 /* \large\bfseries */
+article h5, article .subsubsectionHead { font-weight: 700; font-size: 1em; margin: 3.25ex 0 1.5ex; }
+article .titlemark { color: inherit; margin-right: .67em; }                                          /* \quad */
+article .paragraphHead { font-weight: 700; margin-right: .67em; }                                    /* run-in, 1em */
+article p:has(> .paragraphHead:first-child), article p:has(> .tl:first-child > .paragraphHead:first-child) { margin-top: 1.4em; }
 article p { margin: 0 0 .9rem; text-align: justify; hyphens: auto; -webkit-hyphens: auto; text-justify: inter-word; }
 article p.cont { margin-top: 0; }
-article .abstract { font-size: .95rem; margin: 0 0 2rem; }
-article .abstract .abstracttitle, article .abstracttitle { font-variant: small-caps; letter-spacing: .05em; }
-article table { border-collapse: collapse; font-size: .85rem; margin: 1rem 0; }
-article td { padding: .15rem .55rem; }
+article .abstract { margin: 0 0 2rem; }
+article h3.abstracttitle, article .abstract .abstracttitle {
+  font-size: .913em; font-weight: 700; text-align: center; margin: 2.5em 0 .5em; }                 /* \small\bfseries */
+
+/* tex4ht font classes (cmbx-10, cmti-10x-x-109, ...): its own stylesheet is not used. */
+:is(article, .eqpop) [class^="cmbx"], :is(article, .eqpop) [class^="cmb-"], :is(article, .eqpop) [class^="lmbx"] { font-weight: 700; }
+:is(article, .eqpop) [class^="cmti"], :is(article, .eqpop) [class^="cmsl"], :is(article, .eqpop) [class^="cmbxti"], :is(article, .eqpop) [class^="cmbxsl"],
+:is(article, .eqpop) [class^="lmri"], :is(article, .eqpop) [class^="lmbxi"] { font-style: italic; }
+:is(article, .eqpop) [class^="cmtt"], :is(article, .eqpop) [class^="lmtt"] { font-family: var(--mono); font-size: .92em; }
+:is(article, .eqpop) [class^="cmcsc"], :is(article, .eqpop) [class^="lmcsc"] { font-variant: small-caps; }
+:is(article, .eqpop) [class^="cmss"], :is(article, .eqpop) [class^="lmss"] { font-family: var(--sans); }
+
+/* Tables: centered tabulars at text size with booktabs rules. The renderer
+   marks rows with rt-/rb- (rule above/below; heavy = \toprule, \bottomrule,
+   light = \midrule) and merges \cmidrule rows into one tr.cmidrules. */
+article table { border-collapse: collapse; margin: 1rem 0; }
+article td { padding: 0 .55em; }
 article .tabular .hline td, article tr.hline td { border-top: 1px solid var(--ink); }
+article .table div.tabular { overflow-x: auto; }
+article table.tabular { font-size: 1em; line-height: 1.242; margin: .45em auto 0; }
+article .table table.tabular { margin-left: auto; margin-right: auto; }
+article table.tabular tr.rt-heavy { border-top: max(.08em, 1px) solid var(--ink); }
+article table.tabular tr.rt-light { border-top: max(.05em, .75px) solid var(--ink); }
+article table.tabular tr.rb-heavy { border-bottom: max(.08em, 1px) solid var(--ink); }
+article table.tabular tr.rb-light { border-bottom: max(.05em, .75px) solid var(--ink); }
+article table.tabular tr.rt-heavy > td, article table.tabular tr.rt-light > td,
+article table.tabular tr.rb-heavy + tr > td, article table.tabular tr.rb-light + tr > td { padding-top: .65ex; }
+article table.tabular tr.rb-heavy > td, article table.tabular tr.rb-light > td { padding-bottom: .4ex; }
+article table.tabular tr.cmidrules > td { padding: .4ex 0 .65ex; line-height: 0; }
+article table.tabular tr.cmidrules span.cmid { display: block; margin: 0 .5em;
+  border-top: max(.03em, .75px) solid var(--ink); }
 article .figure, article .table { margin: 1.8rem 0; position: relative; }
 article .figure img { max-width: 100%; height: auto; display: block; margin: 0 auto .4rem; }
-article .caption { font-size: .85rem; color: #333; }
+article .caption { font-size: .85rem; color: inherit; }
 article .thebibliography, article .bibliography { font-size: .86rem; }
 article dl.thebibliography dt { float: left; clear: left; width: 2.4rem; color: var(--muted); }
 article dl.thebibliography dd { margin: 0 0 .5rem 2.6rem; }
@@ -211,8 +245,9 @@ body.embedded .viewer-head { top: 0; }
 
 /* authors, affiliations and DOI links */
 header.paper-head .byline sup, header.paper-head .affiliations sup { font-size: .7em; margin-left: .08em; }
-header.paper-head .affiliations { list-style: none; padding: 0; margin: 0 0 1rem; font-size: .82rem; color: var(--muted); }
-header.paper-head .affiliations sup { margin-right: .3em; }
+header.paper-head .affiliations { list-style: none; padding: 0; margin: 0 0 1rem; font-style: italic; line-height: 1.25; }
+header.paper-head .affiliations li { margin: 0 0 .25em; }
+header.paper-head .affiliations sup { margin-right: .15em; font-style: normal; }
 article a.doi { font-family: var(--sans); font-size: .78rem; white-space: nowrap; }
 article .thebibliography p { text-align: left; hyphens: manual; }
 /* Equation preview shown after hovering an equation reference for one second. */
@@ -222,6 +257,13 @@ article .thebibliography p { text-align: left; hyphens: manual; }
 .eqpop[hidden] { display: none; }
 .eqpop-head { font: 600 .72rem/1.2 system-ui, sans-serif; letter-spacing: .04em;
   text-transform: uppercase; color: var(--muted); margin-bottom: .1rem; }
+/* Citation and section previews: text, a readable width, scrolled when long. */
+.eqpop.textpop { width: min(34rem, calc(100vw - 16px)); max-height: min(22rem, 60vh); overflow-y: auto;
+  font-family: var(--serif); font-size: .92rem; line-height: 1.45; text-align: left; hyphens: auto; }
+.eqpop .pop-title { font-weight: 700; margin: .15rem 0 .35rem; }
+.eqpop .pop-para, .eqpop .pop-bib { margin: 0; text-indent: 0; }
+.eqpop a.doi { font-family: var(--sans); font-size: .78rem; white-space: nowrap; }
+.eqpop .pop-para mjx-container[display="true"] { display: block !important; }
 .eqpop mjx-container[display="true"] { display: inline-block !important; margin: .3rem 0 !important;
   overflow: visible !important; min-width: 0 !important; padding: 0 !important; }
 
@@ -268,3 +310,52 @@ body.pdf-lines article .tex-lines[data-tl-label] { position: relative; }
 body.pdf-lines article .tex-lines[data-tl-label]::before { content: attr(data-tl-label);
   position: absolute; top: 0; right: calc(100% + var(--tl-sep, .5em)); white-space: nowrap; }
 header.paper-head .links button.linebreaks { all: unset; cursor: pointer; color: var(--accent); }
+
+/* ---------- figure lightbox ---------- */
+article .figure.zoomable { cursor: zoom-in; }
+article .figure.zoomable img:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+article .figure.zoomable .mnote, article .figure.zoomable .caption a { cursor: auto; }
+html.lightbox-open, html.lightbox-open body { overflow: hidden; }
+.lightbox {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; flex-direction: column;
+  background: rgba(29, 29, 27, .82);
+  backdrop-filter: blur(2px);
+}
+.lightbox[hidden] { display: none; }
+.lb-bar {
+  display: flex; align-items: center; gap: .45rem;
+  padding: .45rem .9rem;
+  background: var(--paper); border-bottom: 1px solid var(--rule);
+  font-family: var(--sans); font-size: .82rem; color: var(--ink);
+}
+.lb-bar .lb-title { font-weight: 600; margin-right: auto; }
+.lb-bar .lb-zoom { min-width: 3.4em; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lb-bar button, .lb-bar a {
+  all: unset; cursor: pointer; font-family: var(--sans); font-size: .8rem; line-height: 1.2;
+  padding: .2rem .55rem; border: 1px solid var(--rule); border-radius: 3px; color: var(--ink); background: #fff;
+}
+.lb-bar button:hover, .lb-bar a:hover { background: var(--code-bg); text-decoration: none; }
+.lb-bar button:focus-visible, .lb-bar a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lb-bar .lb-close { font-size: 1.15rem; padding: 0 .55rem; margin-left: .4rem; }
+.lb-stage { flex: 1; overflow: auto; cursor: zoom-out; display: flex; }
+.lb-stage.pannable { cursor: grab; }
+.lb-stage.dragging { cursor: grabbing; user-select: none; }
+.lb-canvas {
+  margin: auto; padding: 16px;
+  display: flex; flex-direction: column; align-items: center; gap: 16px;
+}
+.lb-canvas img {
+  display: block; max-width: none; background: var(--paper);   /* figures may be transparent */
+  box-shadow: 0 2px 18px rgba(0, 0, 0, .35); cursor: zoom-in;
+}
+.lb-stage.pannable .lb-canvas img { cursor: inherit; }
+.lb-caption {
+  max-height: 22vh; overflow: auto;
+  padding: .6rem max(1rem, calc((100% - 52rem) / 2));
+  background: var(--paper); border-top: 1px solid var(--rule);
+  font-size: .88rem; line-height: 1.45; color: #333;
+}
+.lb-caption .id { font-weight: 600; }
+.lb-caption:empty { display: none; }
+@media print { .lightbox { display: none !important; } }

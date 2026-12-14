@@ -155,6 +155,81 @@ print(json.dumps({"body": body, "dois": dois, "n": n, "linked": linked}))
         self.assertEqual(out['n'], 1)
         self.assertIn('https://doi.org/10.1000/xyz', out['linked'])
 
+    def test_tabular_rules(self):
+        # tex4ht output for \toprule, a two-column \cmidrule header, \midrule and \bottomrule.
+        table = ('<table id="TBL-1" class="tabular"><colgroup><col /><col /><col /></colgroup>'
+                 '<tr id="TBL-1-1-"><td id="TBL-1-1-1">a</td><td colspan="2" id="TBL-1-1-2">b</td></tr>'
+                 '<tr id="TBL-1-2-"><td id="TBL-1-2-1"></td><td colspan="2" id="TBL-1-2-2">'
+                 '<span class="cmidrule"><!-- enable post-processing of cmidrule--></span></td></tr>'
+                 '<tr id="TBL-1-3-"><td id="TBL-1-3-1">x</td><td id="TBL-1-3-2">y</td><td id="TBL-1-3-3">z</td></tr>'
+                 '<tr id="TBL-1-4-"><td id="TBL-1-4-1">1</td><td id="TBL-1-4-2">2</td><td id="TBL-1-4-3">3</td></tr>'
+                 '<tr id="TBL-1-5-"><td id="TBL-1-5-1">  </td></tr></table>')
+        css = ('tr#TBL-1-1- {border-top:0.12263em solid #000;}\n'
+               'td#TBL-1-2-2{border-bottom:0.04597em solid #000}\n'
+               'tr#TBL-1-3- {border-bottom:0.07664em solid #000}\n'
+               'tr#TBL-1-4- {border-bottom:0.12263em solid #000}\n')
+        code = 'import json, sys, render_manuscript as r; a = json.load(sys.stdin); print(r.tabular_rules(*a))'
+        env = {**os.environ, 'PREPRINT_SITE_ROOT': str(self.root), 'PYTHONPATH': str(TOOLS)}
+        res = subprocess.run([sys.executable, '-c', code], input=json.dumps([table, css]),
+                             capture_output=True, text=True, env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = res.stdout
+        self.assertIn('<tr class="rt-heavy" id="TBL-1-1-">', out)
+        self.assertIn('<tr class="cmidrules"><td></td><td colspan="2"><span class="cmid"></span></td></tr>', out)
+        self.assertIn('<tr class="rb-light" id="TBL-1-3-">', out)
+        self.assertIn('<tr class="rb-heavy" id="TBL-1-4-">', out)
+        self.assertNotIn('TBL-1-2-', out)
+        self.assertNotIn('TBL-1-5-', out)
+
+
+    @unittest.skipUnless(shutil.which('pdftocairo') and shutil.which('pdfinfo') and shutil.which('extractbb'),
+                         'needs poppler and extractbb')
+    def test_pgf_figure_is_taken_from_its_pdf(self):
+        r = self.root
+        (r / 'build' / 'fig').mkdir(parents=True)
+        (r / 'build' / 'fig' / 'plot.pgf').write_text('%% pgf\n\\begingroup\\endgroup\n')
+        mk = ("import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt; "
+              "f = plt.figure(figsize=(6.5, 2.6)); f.savefig('build/fig/plot.pdf')")
+        subprocess.run([sys.executable, '-c', mk], cwd=r, check=True)
+        (r / 'main.tex').write_text('\\documentclass{article}\n\\begin{document}\n\\input{sec}\n\\end{document}\n')
+        (r / 'sec.tex').write_text('\\begin{figure}\\import{build/fig/}{plot.pgf}\\input{build/fig/plot.pgf}\\end{figure}\n')
+        code = r'''
+import json, tempfile, render_manuscript as r
+from pathlib import Path
+stage = Path(tempfile.mkdtemp()); (stage / "fig").mkdir(); r.OUT.mkdir(parents=True, exist_ok=True); (r.OUT / "fig").mkdir(exist_ok=True)
+figures = []
+text = r.prepare_source((r.ROOT / "sec.tex").read_text(), {}, stage, figures)
+print(json.dumps({"text": text, "figures": figures, "sections": r.active_sections((r.ROOT / "main.tex").read_text()),
+                  "files": [str(p.relative_to(r.ROOT)) for p in r.figure_files(["sec"])],
+                  "svg": (r.OUT / "fig" / "plot.svg").is_file()}))
+'''
+        env = {**os.environ, 'PREPRINT_SITE_ROOT': str(r), 'PYTHONPATH': str(TOOLS)}
+        res = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=env, cwd=r)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(out['sections'], ['sec'])
+        self.assertEqual(out['text'].count('\\includegraphics[width=469.75pt]{fig/plot.png}'), 2)
+        self.assertNotIn('.pgf', out['text'])
+        self.assertEqual(out['figures'][0]['svg'], 'fig/plot.svg')
+        self.assertTrue(out['svg'])
+        self.assertIn('build/fig/plot.pdf', out['files'])
+        # A PGF figure whose PDF is missing stops the render with a clear message.
+        (r / 'build' / 'fig' / 'plot.pdf').unlink()
+        res = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=env, cwd=r)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('texfig.save()', res.stderr)
+
+    def test_texfig_pgf_is_self_contained(self):
+        sys.path.insert(0, str(CORE / 'tools' / 'figures'))
+        import texfig
+        f = self.root / 'x.pgf'
+        f.write_text('%% Creator: Matplotlib\n%%\n\\begingroup%\n\\endgroup%\n')
+        texfig._self_contained(f)
+        texfig._self_contained(f)
+        text = f.read_text()
+        self.assertEqual(text.count('\\providecommand{\\mathdefault}[1]{#1}%'), 1)
+        self.assertTrue(text.index('\\providecommand') < text.index('\\begingroup'))
+        self.assertAlmostEqual(texfig.size(1.0, 0.5)[0], 469.755 / 72.27)
 
 if __name__ == '__main__':
     unittest.main()
