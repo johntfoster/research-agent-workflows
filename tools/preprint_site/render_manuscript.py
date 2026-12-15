@@ -59,8 +59,11 @@ def active_sections(main: str) -> list[str]:
             name = name[:-4] if name.endswith(".tex") else name
             if name == MACROS or name in seen:
                 continue
+            path = ROOT / f"{name}.tex"
+            if not path.is_file():   # the other branch of an \IfFileExists fallback
+                continue
             seen.append(name)
-            walk(expand_input_macros((ROOT / f"{name}.tex").read_text()))
+            walk(expand_input_macros(path.read_text()))
 
     walk(expand_input_macros(main))
     return seen
@@ -435,6 +438,75 @@ def tabular_rules(body: str, css: str) -> str:
 HTLATEX_PREFIX = '\\makeatletter\\def\\HCode{\\futurelet\\HCode\\HChar}\\def\\HChar{\\ifx"\\HCode\\def\\HCode"##1"{\\Link##1}\\expandafter\\HCode\\else\\expandafter\\Link\\fi}\\def\\Link#1.a.b.c.{\\g@addto@macro\\@documentclasshook{\\RequirePackage[#1,html]{tex4ht}}\\let\\HCode\\documentstyle\\def\\documentstyle{\\let\\documentstyle\\HCode\\expandafter\\def\\csname tex4ht\\endcsname{#1,html}\\def\\HCode####1{\\documentstyle[tex4ht,}\\@ifnextchar[{\\HCode}{\\documentstyle[tex4ht]}}}\\makeatother\\HCode '
 
 
+def _column_spec(spec: str) -> list[str | None]:
+    """Columns of a tabular preamble: the S[...] options of a siunitx column, else None."""
+    cols: list[str | None] = []
+    i = 0
+    while i < len(spec):
+        ch = spec[i]
+        if ch in "@!><":                      # @{..}, !{..}, >{..}, <{..} carry no column
+            depth, i = 0, i + 1
+            while i < len(spec):
+                depth += spec[i] == "{"
+                depth -= spec[i] == "}"
+                i += 1
+                if depth == 0:
+                    break
+            continue
+        if ch == "S":
+            opts = ""
+            if i + 1 < len(spec) and spec[i + 1] == "[":
+                end = spec.index("]", i + 1)
+                opts, i = spec[i + 2:end], end
+            cols.append(opts)
+        elif ch in "lcrpmbX":
+            cols.append(None)
+            if ch in "pmb" and i + 1 < len(spec) and spec[i + 1] == "{":
+                i = spec.index("}", i)
+        i += 1
+    return cols
+
+
+def siunitx_columns_for_tex4ht(stage: Path, names: list[str]) -> None:
+    """Replace siunitx S columns by r columns, wrapping their numbers in \\num[options].
+
+    tex4ht cannot typeset S columns whose rows come from a macro (generated
+    tables). The PDF's rounding and exponent options are kept per cell.
+    """
+    texts = {n: (stage / f"{n}.tex").read_text() for n in names if (stage / f"{n}.tex").is_file()}
+    table = re.compile(r"\\begin\{tabular\}\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}(.*?)\\end\{tabular\}", re.S)
+    rows_of: dict[str, list] = {}
+    for name, text in texts.items():
+        def fix(m: re.Match, name: str = name) -> str:
+            cols = _column_spec(m.group(1))
+            if not any(c is not None for c in cols):
+                return m.group(0)
+            for macro in re.findall(r"\\([A-Za-z]+Rows)\b", m.group(2)):
+                rows_of[macro] = cols
+            spec = re.sub(r"S(\[[^\]]*\])?", "r", m.group(1))
+            return "\\begin{tabular}{" + spec + "}" + m.group(2) + "\\end{tabular}"
+        texts[name] = table.sub(fix, text)
+    number = re.compile(r"^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$")
+    for name, text in texts.items():
+        for macro, cols in rows_of.items():
+            start = text.find("\\providecommand{\\" + macro + "}{")
+            if start < 0:
+                continue
+            body_start = text.index("{", text.index("}", start) + 1) + 1
+            body_end = text.index("\n}", body_start)
+            lines = text[body_start:body_end].split("\n")
+            out = []
+            for line in lines:
+                cells = line.rstrip().removesuffix("\\\\").split("&")
+                if len(cells) == len(cols):
+                    cells = [f"\\num[{o}]{{{c.strip()}}}" if o is not None and number.match(c) else c
+                             for c, o in zip(cells, cols)]
+                    line = " & ".join(c.strip() for c in cells) + " \\\\"
+                out.append(line)
+            text = text[:body_start] + "\n".join(out) + text[body_end:]
+        (stage / f"{name}.tex").write_text(text)
+
+
 def htlatex(stage: Path, passes: int) -> subprocess.CompletedProcess:
     """What htlatex does (LaTeX passes, then tex4ht and t4ht), with a choice of pass count.
 
@@ -529,6 +601,7 @@ def main() -> int:
             wrapper = wrapper.replace("\\begin{document}", inject + "\\begin{document}", 1)
         (stage / "main.tex").write_text(wrapper)
         (stage / "html.cfg").write_text(CFG)
+        siunitx_columns_for_tex4ht(stage, sections)
         lap("staged sources")
         log = htlatex(stage, args.passes)
         lap(f"tex4ht ({args.passes} LaTeX pass{'es' if args.passes > 1 else ''})")

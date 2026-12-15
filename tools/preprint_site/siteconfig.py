@@ -76,6 +76,9 @@ def expand_input_macros(text: str) -> str:
     for name, prefix in CONFIG.get("input_macros", {}).items():
         def plain(m: "re.Match", prefix: str = prefix) -> str:
             path = posixpath.normpath(posixpath.join(prefix, m.group(1)))
+            if not posixpath.splitext(path)[1] and (ROOT / f"{path}.pgf").is_file() \
+                    and not (ROOT / f"{path}.tex").is_file():
+                return "\\input{" + path + ".pgf}"   # a PGF figure wrapper such as \figureimport{x}
             return "\\input{" + (path[:-4] if path.endswith(".tex") else path) + "}"
         text = re.sub(r"\\" + re.escape(name) + r"\{([^}#]+)\}", plain, text)
     return text

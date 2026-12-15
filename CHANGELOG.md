@@ -1,3 +1,13 @@
+# v0.10.1 — preprint renderer: generated tables, fallback inputs and PGF wrappers
+
+- `render_manuscript.py` replaces siunitx `S` columns by `r` columns for tex4ht,
+  wrapping each number of a generated `\...Rows` macro in `\num[options]`, so
+  generated tables render in the HTML preprint with the PDF's rounding.
+- `\IfFileExists` fallback branches that name a missing file are skipped when
+  collecting sections (`render_manuscript.py`) and labels (`refresh_anchors.py`).
+- `\figureimport{x}` resolves to `x.pgf` when only the PGF wrapper exists
+  (`siteconfig.py`).
+
 # v0.10.0 — preview questions reach the agent used last; preview start-up and VS Code extension
 
 - New skill `preprint-preview`: start, check, open or stop the live preview and

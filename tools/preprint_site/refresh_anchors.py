@@ -37,7 +37,8 @@ def active_labels() -> set[str]:
         labels.update(re.findall(r"\\label\{(" + re.escape(PREFIX) + r"[^}]+)\}", text))
         for name in re.findall(r"\\(?:input|include)\{([^}]+)\}", text):
             name = name[:-4] if name.endswith(".tex") else name
-            if name != MACROS and not name.endswith(".pgf") and "#" not in name:
+            if name != MACROS and not name.endswith(".pgf") and "#" not in name \
+                    and (ROOT / f"{name}.tex").is_file():   # skip an \IfFileExists fallback branch
                 walk((ROOT / f"{name}.tex").read_text())
 
     walk((ROOT / CONFIG["main_tex"]).read_text())
