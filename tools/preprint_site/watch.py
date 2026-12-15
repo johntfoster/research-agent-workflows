@@ -420,7 +420,7 @@ def make_handler(builder: Builder, out: Path):
                 f = PREVIEW_ASSETS / Path(path).name
                 return self.file(f) if f.is_file() else self.send_error(404)
             if path == "/__state":
-                return self.json(builder.state)
+                return self.json({**builder.state, "root": str(ROOT)})
             if not (out / "site").exists():
                 page = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Preview</title></head>"
                         "<body style='font:15px system-ui;margin:3em'><p>Building the first preview "

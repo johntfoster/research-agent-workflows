@@ -127,16 +127,35 @@
     },
     {
       "any": [
+        "live preview",
+        "html preview",
+        "preview question",
+        "ask_inbox",
+        "start the preview",
+        "start preview",
+        "preview watcher",
+        "start the watcher",
+        "open the preview",
+        "stop the preview",
+        "preview server",
+        "ask router",
+        "preview extension",
+        "preprint preview"
+      ],
+      "skills": [
+        "preprint-preview",
+        "preprint-companion-site"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
         "preprint site",
         "paper website",
         "html preprint",
         "margin note",
         "equation popup",
         "site.json",
-        "live preview",
-        "html preview",
-        "preview question",
-        "ask_inbox",
         "figure lightbox",
         "enlarge figure"
       ],

@@ -89,6 +89,12 @@ class PreprintSiteTests(unittest.TestCase):
         for asset in ('manuscript.js', 'style.css', 'vendor/tex-svg.js', 'vendor/THIRD_PARTY.md'):
             self.assertTrue((out / 'static' / asset).is_file(), asset)
         self.assertTrue((out / 'reproduce' / 'plot.html').is_file())
+        # The preview's Ask feature is local only: nothing of it reaches the published site.
+        for f in out.rglob('*'):
+            if f.is_file() and f.suffix in ('.html', '.js', '.css', '.json'):
+                text = f.read_text(errors='replace')
+                for marker in ('__preview/', '/__ask', 'preview-ask', 'ask_router', 'questions.jsonl'):
+                    self.assertNotIn(marker, text, f'{marker} in {f.relative_to(out)}')
 
     def test_site_static_overlay(self):
         (self.root / 'site' / 'static').mkdir()

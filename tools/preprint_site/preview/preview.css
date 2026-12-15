@@ -32,4 +32,6 @@
 #preview-ask-panel .pa-note { color: #456; font-size: 12px; flex: 1 1 100%; }
 #preview-ask-panel button { font: inherit; padding: 3px 10px; cursor: pointer; }
 #preview-ask-panel .pa-send { background: #24476b; color: #fff; border: 1px solid #24476b; border-radius: 4px; }
+#preview-ask-panel .pa-mic { margin-left: auto; border: 1px solid #b8c2cc; border-radius: 4px; background: #f5f7f9; }
+#preview-ask-panel .pa-mic.on { background: #b3261e; border-color: #b3261e; color: #fff; }
 @media print { #preview-badge, #preview-ask, #preview-ask-panel { display: none; } }

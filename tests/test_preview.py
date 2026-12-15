@@ -83,6 +83,13 @@ class PreviewTests(unittest.TestCase):
         self.assertNotIn('"status": "new"', path.read_text())      # now delivered
         self.assertIn("no new questions", self.inbox().stdout)
         self.assertIn("b2", self.inbox("--all").stdout)
+        # Hook: only under Claude Code (Copilot also reads .claude/settings.json).
+        self.write_inbox({**row, "id": "z9"})
+        self.env["ASK_HOOK_HARNESS"] = "copilot"
+        self.assertEqual(self.inbox("--hook", stdin="{}").stdout, "")
+        self.assertIn('"status": "new"', path.read_text())          # left for a Claude session
+        self.env["ASK_HOOK_HARNESS"] = "claude"
+        self.assertIn("preview question z9", self.inbox("--hook", stdin="{}").stdout)
         # Hook: nothing to add gives no output; a new question becomes additionalContext.
         self.assertEqual(self.inbox("--hook", stdin="{}").stdout, "")
         self.write_inbox({**row, "id": "c3"})
@@ -95,6 +102,69 @@ class PreviewTests(unittest.TestCase):
         path.write_text("{not json\n")
         res = self.inbox("--hook", stdin="{}")
         self.assertEqual((res.returncode, res.stdout), (0, ""))
+
+    def router(self, *args) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(TOOLS / "ask_router.py"), *args], cwd=self.root,
+                              env=self.env, capture_output=True, text=True)
+
+    def test_router_gives_each_question_to_the_most_recent_receiver(self):
+        a = subprocess.Popen(["sleep", "60"]); b = subprocess.Popen(["sleep", "60"])
+        self.procs += [a, b]
+        row = {"id": "q1", "time": "2026-01-01T00:00:00", "status": "new", "prompt": "Why?\n"}
+        path = self.write_inbox(row)
+        self.assertEqual(self.router("--register", "A", "--pid", str(a.pid), "--active").returncode, 0)
+        time.sleep(0.05)
+        self.router("--register", "B", "--pid", str(b.pid), "--active")
+        self.assertEqual(json.loads(self.router("--claim-for", "A").stdout), [])       # not the target
+        self.assertIn('"status": "new"', path.read_text())
+        self.assertEqual([r["id"] for r in json.loads(self.router("--claim-for", "B").stdout)], ["q1"])
+        self.assertIn('"delivered_to": "B"', path.read_text())
+        self.router("--requeue", "q1")                                                  # a failed delivery
+        self.assertIn('"status": "new"', path.read_text())
+        self.router("--register", "B", "--pid", str(b.pid), "--idle")                   # B steps aside
+        self.assertEqual([r["id"] for r in json.loads(self.router("--claim-for", "A").stdout)], ["q1"])
+        self.write_inbox({**row, "id": "q2"})
+        self.router("--register", "B", "--pid", str(b.pid), "--active")
+        b.terminate(); b.wait()                                                         # B's process ends
+        self.assertEqual([r["id"] for r in json.loads(self.router("--claim-for", "A").stdout)], ["q2"])
+        status = self.router("--status").stdout
+        self.assertIn("* A", status)
+
+    def test_start_preview_starts_once_reports_and_stops(self):
+        port = free_port()
+        start = [sys.executable, str(TOOLS / "start_preview.py")]
+        run = lambda *a: subprocess.run([*start, *a], cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual(run("--status").returncode, 1)
+        first = run("--json", "--", "--port", str(port))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        state = json.loads(first.stdout)
+        self.assertTrue(state["started"])
+        self.assertEqual(state["url"], f"http://127.0.0.1:{port}/")
+        try:
+            again = json.loads(run("--json").stdout)                 # reused, not a second watcher
+            self.assertEqual((again["started"], again["url"]), (False, state["url"]))
+            live = json.load(urllib.request.urlopen(state["url"] + "__state", timeout=5))
+            self.assertEqual(Path(live["root"]).resolve(), self.root.resolve())
+            self.assertEqual(run("--status").returncode, 0)
+        finally:
+            self.assertEqual(run("--stop").returncode, 0)
+        self.assertEqual(run("--status").returncode, 1)
+
+    def test_vscode_extension_package(self):
+        sys.path.insert(0, str(TOOLS))
+        import install_vscode_extension as inst
+        out = Path(self.root) / "vsix"
+        vsix = inst.package(out)
+        import zipfile
+        with zipfile.ZipFile(vsix) as z:
+            m = json.loads(z.read("extension/package.json"))
+            self.assertEqual(m["version"], inst.version())
+            self.assertIn("ask_router.py", " ".join(m["activationEvents"]))
+            self.assertIn('Version="%s"' % inst.version(), z.read("extension.vsixmanifest").decode())
+        node = __import__("shutil").which("node")
+        if node:
+            res = subprocess.run([node, "--check", str(TOOLS / "vscode" / "extension.js")], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_hold_expiry_and_request_files(self):
         w = [sys.executable, str(TOOLS / "watch.py")]

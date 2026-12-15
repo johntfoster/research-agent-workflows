@@ -167,6 +167,35 @@ class AgentctlTests(unittest.TestCase):
         self.assertTrue(any(x.read_text() == "local changed copy" for x in backups))
         self.assertEqual(sync("--check").returncode, 0)
 
+    def test_sync_manages_preview_hooks_only_in_preprint_site_papers(self) -> None:
+        script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
+        settings = self.paper / ".claude/settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        own = {"type": "command", "command": "echo mine"}
+        prototype = {"type": "command", "command": "python3 agent_local/tools/preview_ask_router.py --wait"}
+        settings.write_text(json.dumps({"model": "x", "hooks": {"Stop": [{"hooks": [own, prototype]}]}}))
+        def sync(*args):
+            return subprocess.run(["python3", str(script), *args], cwd=self.paper, text=True, capture_output=True)
+        # Not a preprint-site paper: the managed hooks are removed, the user's kept.
+        self.assertEqual(sync().returncode, 0)
+        data = json.loads(settings.read_text())
+        self.assertEqual(data["hooks"], {"Stop": [{"hooks": [own]}]})
+        self.assertEqual(data["model"], "x")
+        # A preprint-site paper gets the preview hooks once.
+        (self.paper / "site").mkdir(exist_ok=True)
+        (self.paper / "site/site.json").write_text("{}")
+        self.assertEqual(sync("--check").returncode, 1)
+        self.assertEqual(sync().returncode, 0)
+        hooks = json.loads(settings.read_text())["hooks"]
+        self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"})
+        stop = [h for g in hooks["Stop"] for h in g["hooks"]]
+        self.assertEqual(stop[0], own)
+        self.assertTrue(stop[1]["asyncRewake"] and "preprint_site/ask_router.py" in stop[1]["command"])
+        self.assertEqual(sync("--check").returncode, 0)
+        self.assertEqual(json.loads(sync().stdout)["updated"], [])
+        settings.write_text("{broken")
+        self.assertEqual(sync().returncode, 2)
+
     def test_sync_preserves_unrelated_skills_and_rejects_broken_bridges(self) -> None:
         script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
         unrelated = self.paper / ".agents/skills/private-tool/SKILL.md"

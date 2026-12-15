@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Create requested Git commits with a sanitized cross-session development narrative and the repository Git hooks. Use for every request to commit, checkpoint, or record changes in Git, including a commit requested alongside other work. Reading existing commits alone does not authorize a new commit.
+description: Create requested Git commits with a sanitized cross-session development narrative and the repository Git hooks, then push them to GitHub and redeploy the paper's companion site. Use for every request to commit, checkpoint, or record changes in Git, including a commit requested alongside other work. Reading existing commits alone does not authorize a new commit.
 ---
 
 # Commit
@@ -14,7 +14,7 @@ cannot recover or summarize conversations themselves.
 1. Read `AGENTS.md` and check `git status --short`, the staged diff, and
    `git log -1 --format=fuller`. Complete the authorized work and its focused
    checks before committing. Preserve unrelated changes and respect the
-   requested commit scope. Do not push or rewrite history without authorization.
+   requested commit scope. Never rewrite published history or force-push.
 2. Use the previous commit's timestamp as the history-window boundary. Read
    relevant messages from this conversation and available Codex, Copilot,
    OpenClaw, or other harness session stores. Prefer repository/worktree matches;
@@ -59,5 +59,33 @@ any blocker that remains. Existing commit authorization also covers ordinary
 hook installation and scoped staging, subject to the environment's permissions.
 
 After success, inspect `git show --stat --oneline HEAD` and `git status --short`.
-Report the commit hash, validation outcome, and any intentionally uncommitted
-work. A request to prepare a message or review a diff stops before committing.
+
+## Push and redeploy
+
+Every commit made with this skill is pushed, and the paper's companion site is
+redeployed; the author's commit request authorizes both.
+
+1. **Submodules first.** If the commit moves a submodule pin (for example
+   `.agent/shared`) to a commit that is not on its remote, push that
+   submodule commit first, so the paper never points at an unpublished commit.
+   A workflow-core commit goes through this same skill inside the submodule.
+2. **Push.** `git push origin HEAD:<upstream branch>` (the branch's upstream;
+   for a branch without one, `git push -u origin HEAD`). Never force. If the
+   push is rejected because the remote moved, fetch and report the divergence;
+   do not rebase or merge without the author's word.
+3. **Redeploy.** A paper's site workflow (`.github/workflows/pages.yml`, which
+   calls the core's `research-site.yml`) deploys on every push to `main`.
+   After pushing `main`, confirm the run started and follow it to the end
+   (`gh run list --workflow pages.yml --branch main --limit 1`, then
+   `gh run watch <id> --exit-status`); if no run started, trigger one with
+   `gh workflow run pages.yml --ref main`. A push to another branch does not
+   deploy: say so. A repository without a site workflow (such as the workflow
+   core) has nothing to redeploy. If `gh` is unavailable or unauthenticated,
+   report the push and give the Actions URL instead.
+4. **Pins in the site workflow.** `pages.yml` names `research-site.yml` at a
+   core commit; when the commit moves the `.agent/shared` pin, update that
+   commit hash to the new pin in the same commit.
+
+Report the commit hash, validation outcome, push result, deploy run (URL and
+outcome), and any intentionally uncommitted work. A request to prepare a
+message or review a diff stops before committing.

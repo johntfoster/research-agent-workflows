@@ -1,3 +1,42 @@
+# v0.10.0 — preview questions reach the agent used last; preview start-up and VS Code extension
+
+- New skill `preprint-preview`: start, check, open or stop the live preview and
+  set up Ask delivery. `agent-profile.json` routes preview, watcher and Ask
+  requests to it.
+- `tools/preprint_site/start_preview.py` starts the watcher once, detached
+  (log in `.agent-runtime/preview/watch.log`), or reuses the one running for
+  this repository; `--status`, `--stop`, arguments after `--` go to `watch.py`.
+  `watch.py`'s `/__state` now reports the repository root, so a watcher for
+  another paper on the same port is not mistaken for this one.
+- `tools/preprint_site/ask_router.py` gives each question to exactly one
+  receiver, the one the user used most recently, through a session registry in
+  `.agent-runtime/preview/sessions/`. Claude Code sessions sign in through
+  hooks (`--wait` as an `asyncRewake` hook on SessionStart, UserPromptSubmit and
+  Stop; `--end` on SessionEnd): the target session is woken even when idle. A
+  busy target keeps its question until its next turn; other sessions never take
+  it. Linux only (`/proc`).
+- VS Code extension `research-agent-workflows.preprint-preview`
+  (`tools/preprint_site/vscode/`), installed once per machine with
+  `install_vscode_extension.py` (`--check` reports an outdated copy; over
+  Remote SSH it installs into the VS Code server). It starts and opens the
+  preview when a paper repository opens, and delivers questions to an agent in
+  a VS Code terminal (pasted and sent), a Codex chat tab (pasted), Copilot Chat
+  (filled in) or the Codex side bar (clipboard), chosen from its status-bar
+  item. Deliveries time out and are requeued on failure. Claude Code targets are
+  left to the hooks.
+- `sync_agent_workflows.py` installs the preview hooks in `.claude/settings.json`
+  of papers with `site/site.json` (removes them elsewhere), keeping every other
+  hook and setting; `--check` reports missing hooks.
+- `ask_inbox.py --hook` does nothing outside Claude Code, since Copilot in VS
+  Code also runs the hooks in `.claude/settings.json`.
+- Skill `commit`: every commit is pushed (submodule commits first, never
+  forced) and, for a paper on `main`, the companion-site deploy is followed to
+  the end (`gh run watch`), with `pages.yml`'s core pin kept equal to the
+  `.agent/shared` pin.
+- Tests: the published site contains nothing of Ask; router routing, requeue
+  and dead receivers; `start_preview.py` start, reuse and stop; extension
+  packaging; sync's hook management.
+
 # v0.9.0 — one companion site for every paper: conformance audit, natbib citations, printed DOIs
 
 - New `tools/preprint_site/audit_site.py`: checks that a paper's site has

@@ -64,7 +64,8 @@
     <div class="pa-where"></div>
     <textarea rows="3" placeholder="Your question about this passage (Enter sends, Shift+Enter new line, Esc closes)"></textarea>
     <div class="pa-row"><button type="button" class="pa-send">Send to agent</button>
-      <button type="button" class="pa-cancel">Cancel</button><span class="pa-note"></span></div>`;
+      <button type="button" class="pa-cancel">Cancel</button>
+      <button type="button" class="pa-mic" hidden title="Dictate (Alt+M)">🎤 Dictate</button><span class="pa-note"></span></div>`;
   document.body.appendChild(panel);
   const quote = panel.querySelector(".pa-quote"), where = panel.querySelector(".pa-where");
   const box = panel.querySelector("textarea"), note = panel.querySelector(".pa-note");
@@ -166,7 +167,42 @@
     box.focus();
   }
   button.addEventListener("click", openPanel);
-  function closePanel() { panel.hidden = true; pending = null; box.value = ""; note.textContent = ""; }
+  function closePanel() { stopDictation(); panel.hidden = true; pending = null; box.value = ""; note.textContent = ""; }
+
+  // Dictation with the browser's own speech recognition (Chrome, Edge, Safari).
+  // Electron, and so VS Code's Simple Browser, exposes the API but cannot reach a
+  // recognition service, so the button stays hidden there and in Firefox.
+  const mic = panel.querySelector(".pa-mic");
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognizer = null;
+  if (Recognition && !/Electron|\bCode\//.test(navigator.userAgent)) mic.hidden = false;
+  function stopDictation() { if (recognizer) recognizer.stop(); }
+  function startDictation() {
+    if (recognizer || mic.hidden) return;
+    const r = new Recognition();
+    r.continuous = true; r.interimResults = true; r.lang = document.documentElement.lang || "en-US";
+    const base = box.value && !/\s$/.test(box.value) ? box.value + " " : box.value;
+    let done = "";
+    r.onresult = (ev) => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) done += t; else interim += t;
+      }
+      box.value = base + done + interim;
+    };
+    r.onerror = (ev) => {
+      note.textContent = ev.error === "not-allowed" ? "microphone access was refused"
+        : ev.error === "network" ? "this browser cannot reach a speech service" : "dictation: " + ev.error;
+      if (ev.error === "network" || ev.error === "service-not-allowed") mic.hidden = true;
+    };
+    r.onend = () => { recognizer = null; mic.classList.remove("on"); mic.textContent = "🎤 Dictate"; box.focus(); };
+    recognizer = r;
+    r.start();
+    mic.classList.add("on"); mic.textContent = "■ Stop";
+  }
+  mic.addEventListener("mousedown", (ev) => ev.preventDefault());   // keep focus in the box
+  mic.addEventListener("click", () => (recognizer ? stopDictation() : startDictation()));
 
   // A short confirmation after the panel closes on sending.
   const toast = document.createElement("div");
@@ -194,6 +230,7 @@
 
   async function send() {
     if (!pending) return;
+    stopDictation();
     note.textContent = "sending…";
     try {
       const res = await fetch("/__ask", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -215,6 +252,7 @@
     if (ev.isComposing) return;
     if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); }
     else if (ev.key === "Escape") { ev.preventDefault(); closePanel(); }
+    else if (ev.altKey && ev.code === "KeyM") { ev.preventDefault(); recognizer ? stopDictation() : startDictation(); }
   });
   // Elsewhere: Enter with manuscript text selected opens the box; Esc closes an open box.
   document.addEventListener("keydown", (ev) => {

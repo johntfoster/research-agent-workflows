@@ -108,8 +108,9 @@ Per-repository data (curated):
 
 ## Live preview while writing
 
-`python3 .agent/shared/tools/preprint_site/watch.py` (from the paper root)
-serves the HTML preprint at `http://127.0.0.1:8765/` (the next free port if
+Start, open and stop the preview, and set up Ask delivery, with the
+preprint-preview skill (`start_preview.py`, the VS Code extension). The
+watcher itself, `python3 .agent/shared/tools/preprint_site/watch.py`, serves the HTML preprint at `http://127.0.0.1:8765/` (the next free port if
 taken; the address is written to `.agent-runtime/preview/url`). In VS Code:
 Command Palette → "Simple Browser: Show" → that address. The preview follows
 the PDF build, so what is reviewed is what will be submitted: equation numbers
@@ -135,11 +136,12 @@ It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
 - Ask: selecting text shows an Ask button. The question, the passage (formulas
   as TeX, line-break hyphens removed), its TeX source lines, section and
   preceding equation go to `.agent-runtime/preview/questions.jsonl`, and a
-  ready prompt is copied to the clipboard. Agents read new questions with
-  `ask_inbox.py` (`--peek`, `--all`, `--json`). In Claude Code, a
-  `UserPromptSubmit` hook running `ask_inbox.py --hook` adds them to the next
-  message; install it in the paper's local `.claude/settings.json`:
-  `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.agent/shared/tools/preprint_site/ask_inbox.py\" --hook", "timeout": 10}]}]}}`.
+  ready prompt is copied to the clipboard. `ask_router.py` delivers each
+  question to the agent used last: Claude Code through hooks that
+  `sync_agent_workflows.py` installs, other agents in VS Code through the
+  Preprint Preview extension (preprint-preview skill). Agents can also read
+  queued questions with `ask_inbox.py` (`--peek`, `--all`, `--json`). Ask is
+  local only: the published site never contains it.
 
 ## Routine update (after manuscript or code changes)
 

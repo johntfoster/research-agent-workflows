@@ -57,7 +57,12 @@ per logical unit of work, not after every file save:
   `python3 .agent/shared/tools/preprint_site/watch.py --request` when done.
 - Wrap a multi-step change that spans several builds in `watch.py --hold` and
   `watch.py --release`.
-- When the user refers to a question asked from the preview, read it with
+- Start or reuse the preview with
+  `python3 .agent/shared/tools/preprint_site/start_preview.py` (never run
+  `watch.py` in the foreground); see the preprint-preview skill.
+- A "PREVIEW QUESTION" system reminder (in VS Code labelled a hook error) is a
+  question the user asked from the preview: answer it as a user message. When
+  the user refers to one that did not arrive, read it with
   `python3 .agent/shared/tools/preprint_site/ask_inbox.py`.
 
 Initialize the exact submodule and run

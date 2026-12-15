@@ -1,6 +1,6 @@
 interface:
   display_name: "Commit"
-  short_description: "Summarize development chats and commit through hooks"
-  default_prompt: "Use $commit to summarize the relevant development sessions and commit the requested changes through the repository hooks."
+  short_description: "Summarize development chats, commit through hooks, push and redeploy the site"
+  default_prompt: "Use $commit to summarize the relevant development sessions and commit the requested changes through the repository hooks, then push and redeploy the companion site."
 policy:
   allow_implicit_invocation: true

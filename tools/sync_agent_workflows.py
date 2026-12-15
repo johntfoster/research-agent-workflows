@@ -29,6 +29,44 @@ Installation does not authorize manuscript edits, simulations or publication.
 BRIDGES = ('AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md')
 
 
+# Claude Code hooks that deliver questions asked in the live preview (preprint_site/ask_router.py,
+# ask_inbox.py). Managed in .claude/settings.json of papers with a preprint site; other hooks are kept.
+_T = '"$CLAUDE_PROJECT_DIR/.agent/shared/tools/preprint_site/'
+_WAIT = {'type': 'command', 'command': f'python3 {_T}ask_router.py" --wait', 'asyncRewake': True, 'timeout': 86400}
+PREVIEW_HOOKS = {
+    'SessionStart': [{'hooks': [_WAIT]}],
+    'UserPromptSubmit': [{'hooks': [{'type': 'command', 'command': f'python3 {_T}ask_inbox.py" --hook', 'timeout': 10},
+                                    _WAIT]}],
+    'Stop': [{'hooks': [_WAIT]}],
+    'SessionEnd': [{'hooks': [{'type': 'command', 'command': f'python3 {_T}ask_router.py" --end', 'timeout': 10}]}],
+}
+MANAGED_HOOK_MARKS = ('tools/preprint_site/ask_', 'preview_ask_router.py')
+
+
+def merge_hooks(settings: dict, install: bool) -> dict:
+    """settings with the managed preview hooks replaced (install) or removed; other hooks unchanged."""
+    out = json.loads(json.dumps(settings))
+    hooks = out.get('hooks', {})
+    for event in list(hooks):
+        groups = []
+        for g in hooks[event]:
+            kept = [h for h in g.get('hooks', []) if not any(m in h.get('command', '') for m in MANAGED_HOOK_MARKS)]
+            if kept:
+                groups.append({**g, 'hooks': kept})
+        if groups:
+            hooks[event] = groups
+        else:
+            del hooks[event]
+    if install:
+        for event, groups in PREVIEW_HOOKS.items():
+            hooks.setdefault(event, []).extend(json.loads(json.dumps(groups)))
+    if hooks:
+        out['hooks'] = hooks
+    else:
+        out.pop('hooks', None)
+    return out
+
+
 def digest(path: Path) -> str:
     h = hashlib.sha256()
     for p in sorted(x for x in path.rglob('*') if x.is_file()):
@@ -101,6 +139,14 @@ def sync(root: Path, check: bool) -> dict:
             raise ValueError(f'instruction bridge is a symlink: {rel}')
         old = path.read_text() if path.exists() else ''
         bridges[path] = merge_bridge(old)
+    settings_path = root / '.claude/settings.json'
+    if settings_path.is_symlink():
+        raise ValueError('.claude/settings.json is a symlink')
+    try:
+        old_settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+    except ValueError as exc:
+        raise ValueError(f'.claude/settings.json is not valid JSON: {exc}') from exc
+    new_settings = merge_hooks(old_settings, (root / 'site/site.json').is_file())
     for target in sorted(targets):
         for name, source in sources.items():
             dest = target / name
@@ -126,6 +172,12 @@ def sync(root: Path, check: bool) -> dict:
             backup(root, path)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
+    if new_settings != old_settings and (settings_path.exists() or new_settings):
+        mismatches.append(str(settings_path.relative_to(root)))
+        if not check:
+            backup(root, settings_path)
+            settings_path.parent.mkdir(parents=True, exist_ok=True)
+            settings_path.write_text(json.dumps(new_settings, indent=2) + '\n')
     return {'shared_skills': len(shared), 'local_skills': len(local),
             'targets': [str(x.relative_to(root)) for x in sorted(targets)],
             'mismatches' if check else 'updated': mismatches}

@@ -1,0 +1,53 @@
+{
+  "name": "preprint-preview",
+  "displayName": "Preprint Preview",
+  "description": "Starts a paper's live HTML preview and delivers questions asked in it to the agent terminal or chat you used last (research-agent-workflows).",
+  "version": "0.0.0",
+  "publisher": "research-agent-workflows",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "extensionKind": ["workspace"],
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:.agent/shared/tools/preprint_site/ask_router.py"],
+  "contributes": {
+    "commands": [
+      { "command": "preprintPreview.start", "title": "Preprint Preview: Start and Open" },
+      { "command": "preprintPreview.stop", "title": "Preprint Preview: Stop the Preview Started Here" },
+      { "command": "preprintPreview.choose", "title": "Preprint Preview: Choose Where Questions Go" },
+      { "command": "preprintPreview.status", "title": "Preprint Preview: Show Session Status" },
+      { "command": "preprintPreview.showLog", "title": "Preprint Preview: Show Log" },
+      { "command": "preprintPreview.clearTarget", "title": "Preprint Preview: Stop Receiving Questions in This Window" }
+    ],
+    "configuration": {
+      "title": "Preprint Preview",
+      "properties": {
+        "preprintPreview.startPreview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start the paper's live preview (or reuse a running one) when a paper repository opens."
+        },
+        "preprintPreview.openPreview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the preview in the Simple Browser when it starts."
+        },
+        "preprintPreview.stopPreviewOnClose": {
+          "type": "boolean",
+          "default": true,
+          "description": "Stop the preview when the window that started it closes."
+        },
+        "preprintPreview.submitInTerminal": {
+          "type": "boolean",
+          "default": true,
+          "description": "After pasting a question into an agent running in a terminal, press Enter to send it."
+        },
+        "preprintPreview.python": {
+          "type": "string",
+          "default": "python3",
+          "description": "Python interpreter that runs the preprint-site tools."
+        }
+      }
+    }
+  }
+}

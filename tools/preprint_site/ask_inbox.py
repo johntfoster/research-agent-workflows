@@ -9,9 +9,12 @@ Any harness can receive them:
   python3 .agent/shared/tools/preprint_site/ask_inbox.py --peek   # print without marking
   python3 .agent/shared/tools/preprint_site/ask_inbox.py --all    # every question, newest last
 
-Claude Code can receive them automatically: with --hook as a UserPromptSubmit
-hook, new questions are added to the next message the user sends. The page also
-copies a ready-made prompt to the clipboard for pasting into any chat.
+Claude Code receives them automatically: ask_router.py's hooks wake the session
+the user used last, and with --hook as a UserPromptSubmit hook any question
+still queued is added to the next message the user sends. Both hooks are
+installed by sync_agent_workflows.py. The VS Code extension (vscode/) delivers
+to other agents. The page also copies a ready-made prompt to the clipboard for
+pasting into any chat.
 
 Standard library only; never fails loudly when run as a hook.
 """
@@ -46,6 +49,21 @@ def take(path: Path, mark: bool, everything: bool = False) -> list[dict]:
     return picked
 
 
+def under_claude_code() -> bool:
+    """A Claude Code process (comm "claude") is an ancestor of this hook (tests: ASK_HOOK_HARNESS=claude)."""
+    if os.environ.get("ASK_HOOK_HARNESS"):
+        return os.environ["ASK_HOOK_HARNESS"] == "claude"
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            if Path(f"/proc/{pid}/comm").read_text().strip() == "claude":
+                return True
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return sys.platform != "linux"      # without /proc, keep the old behaviour
+    return False
+
+
 def render(rows: list[dict]) -> str:
     parts = []
     for r in rows:
@@ -65,6 +83,8 @@ def main() -> int:
     if args.hook:
         try:
             sys.stdin.read()          # the hook payload; the inbox does not need it
+            if not under_claude_code():   # other harnesses (Copilot) also read .claude/settings.json
+                return 0
             rows = take(path, mark=True)
             if rows:
                 text = ("The user asked these questions from the manuscript's live HTML preview "
