@@ -175,19 +175,42 @@ def _strip_comments(tex: str) -> str:
     return re.sub(r"(?<!\\)%.*", "", tex)
 
 
+def _site() -> dict:
+    """The companion site's settings (site/site.json), when the paper has one."""
+    f = root() / "site" / "site.json"
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
+def _expand_inputs(tex: str, macros: dict) -> str:
+    """The paper's \\input wrappers (site.json input_macros) as \\input{path from the root}."""
+    import posixpath
+    for name, prefix in macros.items():
+        tex = re.sub(r"\\" + re.escape(name) + r"\{([^}#]+)\}",
+                     lambda m, p=prefix: "\\input{" + posixpath.normpath(posixpath.join(p, m.group(1))) + "}",
+                     tex)
+    return tex
+
+
 def audit(main: Path) -> int:
-    """Report every graphic the manuscript includes; nonzero if any does not conform."""
+    """Report every graphic the manuscript includes; nonzero if any does not conform.
+
+    With a site/site.json, paths resolve from the repository root and its input_macros
+    are followed, exactly as the preprint renderer reads the manuscript."""
     seen, bad = set(), 0
-    base = main.parent
+    site = _site()
+    base = root() if site else main.parent
+    macros = site.get("input_macros", {})
 
     def walk(path: Path):
         nonlocal bad
         if path in seen or not path.is_file():
             return
         seen.add(path)
-        tex = _strip_comments(path.read_text(errors="replace"))
+        tex = _expand_inputs(_strip_comments(path.read_text(errors="replace")), macros)
         for m in re.finditer(r"\\(?:input|include)\{([^}]+)\}", tex):
             name = m.group(1)
+            if "#" in name:
+                continue
             if name.endswith(".pgf"):
                 bad += report(base / name)
                 continue
@@ -229,7 +252,7 @@ def main(argv: list[str]) -> int:
             failed += bool(foreign)
         return 1 if failed else 0
     if argv[:1] == ["--audit"]:
-        main_tex = Path(argv[1]) if len(argv) > 1 else root() / "main.tex"
+        main_tex = Path(argv[1]) if len(argv) > 1 else root() / _site().get("main_tex", "main.tex")
         bad = audit(main_tex.resolve())
         print(f"{bad} nonconforming figure(s)")
         return 1 if bad else 0

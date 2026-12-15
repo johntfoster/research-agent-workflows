@@ -267,6 +267,17 @@ def bib_dois(bib: str) -> dict[str, str]:
     return dois
 
 
+def mark_citations(body: str) -> str:
+    """Wrap each bracketed citation group in <span class="cite">, as tex4ht does for \\cite.
+
+    tex4ht's natbib support leaves numeric citations bare; the site's citation popups
+    find citations through this wrapper, so every citation package yields one markup."""
+    def wrap(m: re.Match) -> str:
+        return f'<span class="cite">[{m.group(1)}]</span>'
+    # Not inside an existing wrapper; a group runs to the first closing bracket.
+    return re.sub(r'(?<!<span class="cite">)\[(\s*<a\s+href="#X[^\[\]]*?)\]', wrap, body)
+
+
 def link_dois(body: str, dois: dict[str, str]) -> tuple[str, int]:
     """Append a DOI hyperlink to each bibliography item whose entry has a DOI."""
     linked = 0
@@ -276,6 +287,13 @@ def link_dois(body: str, dois: dict[str, str]) -> tuple[str, int]:
         para = m.group(0)
         key = re.search(r'id="X([^"]+)"', para)
         doi = dois.get(key.group(1)) if key else None
+        # A DOI the bibliography style printed itself (plainnat, ...) becomes the same link.
+        printed = re.search(r'<a\s+href="https?://(?:dx\.)?doi\.org/([^"]+)"\s*>.*?</a>', para, re.S)
+        if printed:
+            linked += 1
+            d = html.unescape(printed.group(1))
+            return para.replace(printed.group(0), f'<a class="doi" href="https://doi.org/{html.escape(d)}">'
+                                f"doi:{html.escape(d)}</a>", 1)
         if not doi or "doi.org" in para:
             return para
         linked += 1
@@ -523,6 +541,7 @@ def main() -> int:
         css_file = stage / "main.css"
         body = tabular_rules(body, css_file.read_text(errors="replace") if css_file.exists() else "")
         unresolved = body.count("??")
+        body = mark_citations(body)
         body, doi_links = link_dois(body, bib_dois((ROOT / CONFIG["bib"]).read_text() if (ROOT / CONFIG["bib"]).exists() else ""))
 
     line_breaks = None

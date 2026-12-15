@@ -15,6 +15,21 @@ change under "Requests to the paper" in `SITE_GOAL.md`.
 
 Commands below abbreviate `python3 .agent/shared/tools/preprint_site/` as `T/`.
 
+## One site for every paper
+
+Every paper gets the same site with every feature below: papers differ only in
+their data (`site/`, examples, `SITE_GOAL.md`), never in which features they
+have. A feature with nothing to show yet (no example run, no symbolic check)
+is recorded as a gap in `SITE_GOAL.md`, not left out. `T/audit_site.py` checks
+the whole set: PDF line breaks, deployment, manuscript render, equation
+numbers, citation popups and DOI links, a code-note entry for every numbered
+equation, SymPy notes, a RUN example for every figure and table, PGF figures
+(`texfig.py --audit`) and the local Ask hook. It must report
+`0 failing feature(s)` before a site change is committed; report its `warn`
+lines to the author. When a paper's LaTeX differs from what the tools expect
+(its own `\input` wrappers, a citation package, a bibliography style), fix it
+in these shared tools, never by editing the manuscript or patching one paper.
+
 ## Features (keep all of them working)
 
 - **Preprint.** The whole manuscript in HTML (tex4ht + MathJax 3), equation
@@ -69,6 +84,7 @@ Shared tools (`.agent/shared/tools/preprint_site/`; change them here, never copy
 | `siteconfig.py` | reads the paper's `site/site.json` over defaults; root is the working directory or `PREPRINT_SITE_ROOT` |
 | `render_manuscript.py` | tex4ht → `site/manuscript/{body.html,meta.json,fig/,main.pdf}`; run locally, output committed |
 | `refresh_anchors.py` | relocates code anchors by `anchor_text`; `--check` fails on drift |
+| `audit_site.py` | checks that the paper's site has every feature; must report 0 failing |
 | `build_site.py` | assembles the site (stdlib Python; CI runs it); fails on a missing derivation anchor or label |
 | `texbreaks.lua`, `texbreaks.py` | line capture during a LuaLaTeX run, and alignment of the captured lines with the HTML |
 | `watch.py`, `preview/`, `ask_inbox.py` | live preview for writing and review (see below); local only, never deployed |
@@ -189,7 +205,8 @@ line (recorded by the script); a derivation anchor's is a substring. For a
    `noscroll=1`. Chromium resizes the page at capture time, and a resize
    closes the popup, so a popup screenshot needs the popup's `hidden` setter
    disabled in the probe; check popup timing from `--dump-dom` instead.
-7. **Commit and deploy** with the shared `commit` skill. A push to `main`
+7. **Audit.** `T/audit_site.py` must report `0 failing feature(s)`.
+8. **Commit and deploy** with the shared `commit` skill. A push to `main`
    deploys through `pages.yml`; pushing needs the author's authorization for
    that session. Then check the run conclusion (`gh run list --workflow
    pages.yml`) and fetch the deployed page and one example page.
@@ -213,22 +230,34 @@ line (recorded by the script); a derivation anchor's is a substring. For a
 
 1. Pin this workflow core as `.agent/shared` (the paper-repository
    bootstrapper does this) and add `pages.yml` as above.
-2. Write `site/site.json`. Find the `html_drop_preamble_lines` by running
-   the renderer: packages tex4ht rejects (fontspec, microtype, unicode-math)
-   go there. The `\eqref` override is injected after `\input{<macros_tex>}`,
-   or before `\begin{document}` when there is none. Sections are followed
-   through `\input` and `\include`.
-3. Start `site/data/equation-anchors.json` as `{"equations": []}` and run
-   `T/refresh_anchors.py` to list unmapped labels; map them as in step 3
-   above. Add `derivation-checks.json` and examples as they exist; both are
-   optional, and their margin notes, banner text and Reproduce page appear
-   only when present.
-4. Render, build, run the width check, and inspect every feature listed at
-   the top. The renderer handles `equation`, `align`, `gather`, `multline`,
-   `flalign`, `eqnarray` and their starred forms; extra labels in a
-   multi-row display become anchors inside the same block.
-5. Add a `SITE_GOAL.md` and, if needed, a short local skill holding only that
-   paper's publication limits and conventions.
+2. Write `site/site.json` with `"exact_line_breaks": true` (LuaLaTeX
+   papers). Find the `html_drop_preamble_lines` by running the renderer:
+   packages tex4ht rejects (fontspec, microtype, unicode-math) go there. The
+   `\eqref` override is injected after `\input{<macros_tex>}`, or before
+   `\begin{document}` when there is none. Sections are followed through
+   `\input`, `\include` and the paper's own wrappers named in
+   `input_macros`. Citations from `\cite` or natbib, and DOIs the
+   bibliography style prints or the `.bib` holds, come out as the same markup.
+3. Convert every figure to matplotlib PGF (matplotlib-pgf-figures skill), so
+   `texfig.py --audit` passes and the web figures share the PDF's fonts and
+   transparent backgrounds.
+4. Start `site/data/equation-anchors.json` as `{"equations": []}` and run
+   `T/refresh_anchors.py` to list unmapped labels; give every numbered
+   equation an entry, mapped as in step 3 above or with
+   `"implementations": []` and a note. If the paper keeps an equation-to-code
+   inventory, start from it but anchor each entry to the evaluating lines.
+5. Write `site/data/derivation-checks.json` for every symbolic (SymPy) or
+   independent derivation check of the current manuscript, and one example
+   per figure and table (see above) with `examples/SETUP.md`.
+6. Add a `SITE_GOAL.md` (objective, how the site is built, acceptance
+   criteria, per-example status, requests to the paper) and, if needed, a
+   short local skill holding only that paper's publication limits.
+7. Install the Ask hook in the paper's `.claude/settings.json` (see Live
+   preview).
+8. Render, build, run the width check, inspect every feature listed at the
+   top, and run `T/audit_site.py`. The renderer handles `equation`, `align`,
+   `gather`, `multline`, `flalign`, `eqnarray` and their starred forms; extra
+   labels in a multi-row display become anchors inside the same block.
 
 ## Rules
 

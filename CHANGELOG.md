@@ -1,3 +1,30 @@
+# v0.9.0 — one companion site for every paper: conformance audit, natbib citations, printed DOIs
+
+- New `tools/preprint_site/audit_site.py`: checks that a paper's site has
+  every feature the skill promises — PDF line breaks with a capture identical
+  to the PDF, deployment through `research-site.yml` and the shared builder,
+  a clean render with the PDF's equation numbers, citation popups and DOI
+  links, a code-note entry (mapped or explained) for every numbered equation
+  with `refresh_anchors.py --check` passing, SymPy notes for the SymPy
+  scripts of the current manuscript, a RUN example for every figure and
+  table, PGF figures (`texfig.py --audit`) and the local Ask hook. It must
+  report `0 failing feature(s)` before a site change is committed.
+- `preprint-companion-site` skill: a new "One site for every paper" section.
+  Every paper gets every feature; a missing one is a recorded gap, not an
+  omission; LaTeX differences are fixed in the shared tools. Setup now
+  requires PDF line breaks, PGF figures, an entry for every equation,
+  derivation checks, an example per figure and table, `SITE_GOAL.md`, the Ask
+  hook and the audit.
+- `render_manuscript.py`: citations are wrapped in `<span class="cite">`
+  whatever the citation package (tex4ht leaves natbib's numeric citations
+  bare, so their hover popups never appeared), and DOIs printed by the
+  bibliography style (plainnat's `dx.doi.org` links) become the same
+  `<a class="doi">doi:…</a>` link as DOIs taken from the `.bib`.
+- `texfig.py --audit`: with a `site/site.json`, resolves paths from the
+  repository root and follows its `input_macros`, as the renderer does, so a
+  paper including figures through its own wrapper (`\figureinput{x.pgf}`) is
+  audited; the default main file is `site.json`'s `main_tex`.
+
 # v0.8.1 — preprint renderer: input wrappers, PGF figures without a PDF, equation crefs
 
 - `site.json` key `input_macros` (macro → directory): a paper's own `\input`

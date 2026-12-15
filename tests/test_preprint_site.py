@@ -253,6 +253,61 @@ print(json.dumps({"sections": r.active_sections(main), "macros": r.MACROS,
         self.assertIn('\\newcommand{\\paperinput}[1]', out['wrapper'])
         self.assertEqual(out['text'], 'See equation~\\eqref{eq:energy}, Equation~\\eqref{eq:energy} and 4.\n')
 
+    def test_natbib_citations_and_printed_dois_get_shared_markup(self):
+        body = ('<p>Ratio [<a\nhref="#Xbiot">3</a>] and [<a\nhref="#Xa">8</a>, <a\nhref="#Xb">9</a>, Eqs. (35)–(39)]. '
+                'Kept <span class="cite">[<a\nhref="#Xc">1</a>]</span>.</p>\n'
+                '<p class="bibitem" ><span class="biblabel">\n <a\n id="Xbiot"></a>[3] </span>Biot. 1957.\n'
+                '    <a\nhref="https://dx.doi.org/10.1115/1.4011606" >10.1115/1.4011606</a>.\n    </p>\n'
+                '<p class="bibitem" ><span class="biblabel">\n <a\n id="Xa"></a>[8] </span>Coussy. 2004.</p>\n')
+        code = ('import json, sys, render_manuscript as r; b = sys.stdin.read(); '
+                'b = r.mark_citations(b); print(json.dumps(r.link_dois(b, {"a": "10.1/x"})))')
+        env = {**os.environ, 'PREPRINT_SITE_ROOT': str(self.root), 'PYTHONPATH': str(TOOLS)}
+        res = subprocess.run([sys.executable, '-c', code], input=body, capture_output=True, text=True, env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out, linked = json.loads(res.stdout)
+        self.assertIn('<span class="cite">[<a\nhref="#Xbiot">3</a>]</span>', out)
+        self.assertIn('<span class="cite">[<a\nhref="#Xa">8</a>, <a\nhref="#Xb">9</a>, Eqs. (35)–(39)]</span>', out)
+        self.assertEqual(out.count('<span class="cite">[<a\nhref="#Xc">'), 1)
+        self.assertNotIn('<span class="cite"><span class="cite">', out)
+        self.assertIn('<a class="doi" href="https://doi.org/10.1115/1.4011606">doi:10.1115/1.4011606</a>', out)
+        self.assertNotIn('dx.doi.org', out)
+        self.assertIn('<a class="doi" href="https://doi.org/10.1/x">doi:10.1/x</a></p>', out)
+        self.assertEqual(linked, 2)
+
+    def test_texfig_audit_follows_site_input_macros(self):
+        r = self.root
+        cfg = json.loads((r / 'site' / 'site.json').read_text())
+        cfg.update({'main_tex': 'paper/main.tex', 'input_macros': {'paperinput': 'paper/', 'figureinput': 'figures/'}})
+        (r / 'site' / 'site.json').write_text(json.dumps(cfg))
+        (r / 'paper' / 'sections').mkdir(parents=True)
+        (r / 'figures').mkdir()
+        (r / 'paper' / 'main.tex').write_text(
+            '\\newcommand{\\figureinput}[1]{\\input{figures/#1}}\n\\begin{document}\n'
+            '\\paperinput{sections/a.tex}\n\\end{document}\n')
+        (r / 'paper' / 'sections' / 'a.tex').write_text('\\figureinput{plot.pgf}\n')
+        (r / 'figures' / 'plot.pgf').write_text('%% pgf\n')
+        res = subprocess.run([sys.executable, str(CORE / 'tools' / 'figures' / 'texfig.py'), '--audit'],
+                             cwd=r, capture_output=True, text=True, env={**os.environ, 'TEXFIG_ROOT': str(r)})
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('STALE    figures/plot.pgf', res.stdout)
+        self.assertIn('1 nonconforming figure(s)', res.stdout)
+
+    def test_audit_site_reports_missing_features(self):
+        r = self.root
+        (r / 'build').mkdir()
+        (r / 'build' / 'main.aux').write_text('\\newlabel{eq:energy}{{1}{1}}\n\\newlabel{fig:plot}{{1}{1}}\n'
+                                              '\\newlabel{tab:other}{{1}{2}}\n')
+        res = subprocess.run([sys.executable, str(TOOLS / 'audit_site.py')], cwd=r, capture_output=True, text=True,
+                             env={**os.environ, 'PREPRINT_SITE_ROOT': str(r), 'TEXFIG_ROOT': str(r)})
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        out = res.stdout
+        self.assertRegex(out, r'FAIL\s+PDF line breaks')
+        self.assertRegex(out, r'FAIL\s+SITE_GOAL\.md')
+        self.assertRegex(out, r'FAIL\s+deployment')
+        self.assertRegex(out, r'FAIL\s+RUN notes.*no example for tab:other')
+        self.assertRegex(out, r'ok\s+equation numbers')
+        self.assertIn('failing feature(s)', out)
+
     def test_texfig_pgf_is_self_contained(self):
         sys.path.insert(0, str(CORE / 'tools' / 'figures'))
         import texfig
