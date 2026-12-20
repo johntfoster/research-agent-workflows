@@ -1,3 +1,15 @@
+# v0.12.1 — devcontainer: SSH server for command-line access
+
+- `templates/devcontainer/devcontainer.json` adds the
+  `ghcr.io/devcontainers/features/sshd:1` feature. Without an SSH server in the
+  container, `gh codespace ssh`, `gh codespace logs` and `gh codespace cp` fail,
+  so a Codespace could not be checked or driven from the command line (found
+  in the first hosted Codespace check of the v0.12.0 template). Plain
+  `docker build` of `.devcontainer` is unaffected; features apply only through
+  the devcontainer CLI and Codespaces.
+- Consumers: `python3 .agent/shared/tools/install_devcontainer.py --force`
+  after advancing the pin.
+
 # v0.12.0 — OpenCode only: skills in place, Ask → OpenCode, devcontainer with pinned OpenCode
 
 OpenCode 2.x is the only supported agent interface. Support for Claude Code,

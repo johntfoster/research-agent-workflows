@@ -118,7 +118,9 @@ would register both, so sync and `agentctl check` reject it.
 built from the paper's own environment files (`environment.yml`, an optional
 `conda-lock.yml`, `moose-stack.yml` for MOOSE projects, `scripts/setup-env.sh`)
 plus OpenCode 2.6.5 from its official npm package with a pinned sha512. It adds
-no editor or agent extensions and no default model provider.
+no editor or agent extensions and no default model provider. The `sshd`
+devcontainer feature (v0.12.1) lets `gh codespace ssh`, `logs` and `cp` reach
+the container from the command line.
 
 For collaborators opening a Codespace:
 
