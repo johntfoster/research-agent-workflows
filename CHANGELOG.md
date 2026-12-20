@@ -1,3 +1,78 @@
+# v0.12.0 — OpenCode only: skills in place, Ask → OpenCode, devcontainer with pinned OpenCode
+
+OpenCode 2.x is the only supported agent interface. Support for Claude Code,
+Codex, Copilot and Gemini as harnesses is dropped; `AGENTS.md` stays plain and
+readable by anyone.
+
+- **Skills load in place.** `sync_agent_workflows.py` writes or merges the paper's
+  `opencode.json` (`skills: [".agent/shared/skills", "agent_local/skills"]`,
+  `instructions: [".agent/shared/AGENTS.shared.md"]`; other keys kept) and the
+  managed `AGENTS.md` block. It no longer generates CLAUDE.md, GEMINI.md,
+  `.github/copilot-instructions.md`, the `.claude/settings.json` preview hooks or
+  any skill copies (`.claude/`, `.agents/`, `.codex/`, `.github/skills`,
+  `.opencode/skills`). Verified on OpenCode 2.6.5 with `GET /api/skill`: project
+  `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json` and
+  `.opencode/opencode.jsonc` are all read; relative paths resolve against the
+  checkout (worktrees included); a missing directory is ignored.
+- **No shadowing.** OpenCode registers two skills with the same name side by side,
+  and it also loads `.claude/skills`, `.agents/skills` and `.opencode/skills` on its
+  own. Sync rejects a local skill whose frontmatter name equals a shared one;
+  `agentctl check` fails on an `opencode.json` without the catalogs and on any
+  skill in those auto-loaded folders that duplicates a catalog name.
+- **Legacy bridges.** `--check` reports them (exit 1); `--prune-legacy` removes the
+  generated ones only: symlinks, copies equal to a committed version of that skill
+  in the shared or local history, bridge files holding nothing but the managed
+  block, and the managed preview hooks. Hand-edited files are kept and listed as
+  manual. Backups go to `.agent-runtime/workflow-backups/pre-0.12/`.
+- **Profiles.** `harnesses` is `{"opencode": {}}`. The schema still accepts the old
+  keys (claude, codex, copilot, codex-legacy, gemini) as deprecated; sync ignores
+  them with a note. `agentctl activate [opencode] <query>` selects skills without
+  copying (`--target DIR` still copies); dropped harness names fail.
+- **Ask → OpenCode.** `ask_router.py` queues each question (selected text, TeX
+  source lines, section, equation, page/anchor) in the most recently active,
+  non-archived root session at this checkout, or creates
+  "[preview] <repo>: questions". Message IDs derive from the checkout and the
+  question ID and the chosen session is stored on the question, so retries are
+  idempotent. Server: `OPENCODE_SERVER_URL` (+ `OPENCODE_SERVER_USERNAME`,
+  `OPENCODE_SERVER_PASSWORD`), else the user's loopback OpenCode server with
+  `OPENCODE_SERVER_PASSWORD` or `~/.config/opencode/service.json`
+  (`tools/opencode_api.py`, standard library). The preview server calls OpenCode;
+  the browser never sees the password. Undelivered questions stay queued and are
+  retried on the next Ask.
+- **Removed:** the Claude Code hooks, the session registry and its paste paths
+  (`--wait`, `--end`, `--register`, `--claim-for`, `--requeue`), `ask_inbox.py
+  --hook`, the VS Code extension (`tools/preprint_site/vscode/`,
+  `install_vscode_extension.py`) and the "Simple Browser" instructions. The
+  preview prints its address for any browser (SSH forward or tailnet remotely).
+- **Devcontainer template** (`templates/devcontainer/`, `templates/env/`,
+  `tools/install_devcontainer.py`; the bootstrapper installs it): built from the
+  repository's `environment.yml` (+ `conda-lock.yml`), `moose-stack.yml` and
+  `scripts/setup-env.sh` (Miniforge 26.9.4-2, sha256-pinned), plus OpenCode
+  2.6.5 from `@opencode/cli-linux-{x64,arm64}` checked against the npm sha512.
+  Base image pinned by digest. No editor or agent extensions, no default model
+  provider: collaborators add their own key as a Codespaces secret and run
+  `opencode` or `opencode serve` on a private forwarded port.
+- Skills updated: preprint-preview, preprint-companion-site, codespace-reproducer,
+  paper-repository-bootstrapper, commit, latex-build. Tests: a schema-enforcing
+  OpenCode stub validates every Ask request against the pinned 2.6.5 OpenAPI
+  document (`tests/contract/`).
+
+## Consumer migration (one paper at a time)
+
+1. On a branch, advance `.agent/shared` to the v0.12.0 commit.
+2. In `agent-profile.json`: set `"harnesses": {"opencode": {}}` and replace any
+   `latex-workshop-recompile` route with `latex-build`.
+3. `python3 .agent/shared/tools/sync_agent_workflows.py --check` to see drift and
+   legacy bridges, then `python3 .agent/shared/tools/sync_agent_workflows.py
+   --prune-legacy`. Review anything reported as manual and remove or rename it by
+   hand; `.gitignore` entries for the old folders may stay.
+4. `tools/agentctl check`; confirm OpenCode lists the skills
+   (`opencode api` or `GET /api/skill?location[directory]=<checkout>`).
+5. `python3 .agent/shared/tools/install_devcontainer.py` (`--force` to replace an
+   older container recipe); move project-specific setup to
+   `.devcontainer/post-create.local.sh` and drop LaTeX Workshop settings.
+6. Commit `opencode.json`, the AGENTS.md block, the removals and the pin together.
+
 # v0.11.0 — latexmk replaces LaTeX Workshop
 
 - **Breaking rename:** skill `latex-workshop-recompile` → `latex-build`. It builds

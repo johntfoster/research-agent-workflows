@@ -15,7 +15,7 @@ repository is the primary context and owns all scientific authority.
    needed for the task.
 6. A project-local instruction overrides a shared default. A local skill may
    extend the core but must use a distinct name; silent shadowing is rejected.
-7. Generated environments, harness copies, caches, and run output belong under
+7. Generated environments, caches, and run output belong under
    ignored runtime paths, normally `.agent-runtime/`.
 
 ## Collaboration checkpoints
@@ -60,14 +60,15 @@ per logical unit of work, not after every file save:
 - Start or reuse the preview with
   `python3 .agent/shared/tools/preprint_site/start_preview.py` (never run
   `watch.py` in the foreground); see the preprint-preview skill.
-- A "PREVIEW QUESTION" system reminder (in VS Code labelled a hook error) is a
-  question the user asked from the preview: answer it as a user message. When
-  the user refers to one that did not arrive, read it with
+- A queued OpenCode message that begins "PREVIEW QUESTION" is a question the
+  user asked from the preview: answer it as a user message. When the user
+  refers to one that did not arrive, read it with
   `python3 .agent/shared/tools/preprint_site/ask_inbox.py`.
 
 Initialize the exact submodule and run
 `python3 .agent/shared/tools/sync_agent_workflows.py` in a fresh checkout.
-Use `--check` to verify installed shared skill bytes and instruction bridges.
-This installs the full shared catalog without provisioning environments or
+Use `--check` to verify the `AGENTS.md` block and `opencode.json`, and to report
+legacy bridges from older releases (`--prune-legacy` removes generated ones).
+OpenCode loads the full shared catalog in place without provisioning environments or
 running manuscript/scientific checks; invoke only task-relevant skills.
 Paper-specific instructions, acceptance thresholds and local skills remain local.

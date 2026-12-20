@@ -1,6 +1,6 @@
 ---
 name: preprint-preview
-description: Start, check, open or stop a paper's live HTML preview (watch.py), and set up delivery of the questions asked in it (select text -> Ask) to the agent the user used last - Claude Code hooks and the Preprint Preview VS Code extension. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, when a preview question did not arrive, or to install the VS Code extension on a machine.
+description: Start, check, open or stop a paper's live HTML preview (watch.py), and check delivery of the questions asked in it (select text -> Ask), which the preview server queues in the project's live OpenCode session. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, or when a preview question did not arrive.
 ---
 
 # Preprint preview
@@ -27,10 +27,11 @@ it at the start of every session is safe. A new watcher runs detached (it
 outlives the turn), logging to `.agent-runtime/preview/watch.log`. Never start
 `watch.py` in the foreground from an agent: it blocks the turn.
 
-Then tell the user the address and how to view it: in VS Code, Command Palette
-→ "Simple Browser: Show" → the address, or any browser. With the VS Code
-extension installed, the preview starts and opens by itself when a paper
-repository opens (settings `preprintPreview.startPreview`, `openPreview`).
+Then tell the user the address. It opens in any browser. The watcher listens
+on 127.0.0.1 by default; on a remote machine (for example Krige) reach it over
+an SSH forward (`ssh -L 8765:127.0.0.1:8765 <host>`) or, when the user asks,
+serve it on the tailnet address with `-- --host <tailnet-ip>`. In a Codespace
+use the forwarded port (keep it private).
 
 If it fails, read the end of `watch.log`. The usual cause is a missing PDF:
 the preview follows the PDF build, so build the PDF once
@@ -41,36 +42,27 @@ that need no PDF; see the Live HTML preview rules in `AGENTS.shared.md`.
 ## Questions from the preview
 
 Selecting text in the preview and pressing Enter (or the Ask button) opens a
-box; Enter sends, Esc closes. Each question is queued in
+box; Enter sends, Esc closes. Each question is recorded in
 `.agent-runtime/preview/questions.jsonl` with the passage, its TeX source
-lines, section and nearest equation, and goes to exactly one receiver: the one
-the user used most recently (`T/ask_router.py`).
+lines, section, nearest equation and page/anchor. The preview server then
+queues it (delivery `queue`) in this checkout's OpenCode session
+(`T/ask_router.py`):
 
-- **Claude Code** (CLI or VS Code): hooks that `sync_agent_workflows.py`
-  installs in `.claude/settings.json` wake the session the user typed in last,
-  even when it is idle; the question arrives as a "PREVIEW QUESTION" system
-  reminder (VS Code labels it a hook error; it is not). Answer it like a user
-  message. Works with the preview in any browser.
-- **Other agents in VS Code** (Codex, Copilot CLI, Gemini, Aider in a VS Code
-  terminal; Codex chat tabs; Copilot Chat; the Codex side bar by clipboard):
-  the Preprint Preview extension pastes the question there. Its status-bar item
-  ("Ask → ...") shows and chooses the target.
-- **Anything else:** the page copies a ready prompt to the clipboard, and
-  `T/ask_inbox.py` (`--peek`, `--all`, `--json`) prints queued questions.
+- target: the most recently active, non-archived root session whose location is
+  this repository root or worktree; if none exists, a new session titled
+  `[preview] <repo>: questions`;
+- idempotent: the message ID is derived from the checkout and the question ID,
+  and the chosen session is stored on the question, so a retry never duplicates;
+- server: `OPENCODE_SERVER_URL` (+ `OPENCODE_SERVER_USERNAME`,
+  `OPENCODE_SERVER_PASSWORD`) from the environment, else the local OpenCode
+  server on loopback with `OPENCODE_SERVER_PASSWORD` or the background
+  service's credentials. The browser never sees the server or its password.
 
-Diagnose delivery with `T/ask_router.py --status` (the `*` row receives the
-next question) and `.agent-runtime/preview/vscode-ask-router.log`.
+In OpenCode the question arrives as a queued user message that begins
+"PREVIEW QUESTION"; answer it like any user message. A question that could not
+be delivered stays queued with its error, the page copies the prompt to the
+clipboard, and the next Ask (or `T/ask_router.py`) retries it.
 
-## Install the VS Code extension (once per machine)
-
-```
-T/install_vscode_extension.py           # package and install; then reload VS Code windows
-T/install_vscode_extension.py --check   # exit 0 if the installed copy is this core's version
-```
-
-It installs into the VS Code server when one exists (`~/.vscode-server`, for
-Remote SSH), else with `code` on PATH; over Remote SSH run it on the remote
-machine. It activates in every workspace that holds this workflow core, so one
-installation serves all papers. Re-run it after updating the core's pin; `--check`
-reports an outdated copy. Installing changes the user's editor: do it when the
-user asks for the preview set-up, not as a side effect of other work.
+Diagnose with `T/ask_router.py --status` (server and target session),
+`T/ask_router.py --dry-run` (what would be sent) and `T/ask_inbox.py`
+(`--peek`, `--all`, `--json`) for the queue itself.

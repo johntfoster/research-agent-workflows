@@ -16,8 +16,8 @@ cannot recover or summarize conversations themselves.
    checks before committing. Preserve unrelated changes and respect the
    requested commit scope. Never rewrite published history or force-push.
 2. Use the previous commit's timestamp as the history-window boundary. Read
-   relevant messages from this conversation and available Codex, Copilot,
-   OpenClaw, or other harness session stores. Prefer repository/worktree matches;
+   relevant messages from this conversation and available OpenCode, OpenClaw
+   or other session stores. Prefer repository/worktree matches;
    include sessions that began earlier but contain messages in this window.
    Deduplicate inherited transcripts. Use available remote-session access only
    within existing authorization. Do not inspect credential stores.

@@ -218,10 +218,13 @@ def check_figures() -> None:
 
 
 def check_local() -> None:
-    settings = ROOT / ".claude" / "settings.json"
-    hook = settings.is_file() and "ask_inbox.py" in settings.read_text()
-    report("ok" if hook else "warn", "Ask hook (local)",
-           "" if hook else "add the ask_inbox.py --hook UserPromptSubmit hook to .claude/settings.json")
+    config = ROOT / "opencode.json"
+    try:
+        listed = ".agent/shared/skills" in json.loads(config.read_text()).get("skills", [])
+    except (OSError, ValueError, AttributeError):
+        listed = False
+    report("ok" if listed else "warn", "OpenCode config (local)",
+           "" if listed else "run .agent/shared/tools/sync_agent_workflows.py to write opencode.json")
 
 
 def main() -> int:

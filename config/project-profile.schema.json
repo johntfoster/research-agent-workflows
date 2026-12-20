@@ -2,14 +2,70 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Research agent project profile",
   "type": "object",
-  "required": ["version", "harnesses", "profiles"],
+  "required": [
+    "version",
+    "harnesses",
+    "profiles"
+  ],
   "properties": {
-    "version": {"const": 1},
-    "manuscript_root": {"type": "string"},
-    "build_directory": {"type": "string"},
-    "harnesses": {"type": "object"},
-    "routes": {"type": "array"},
-    "profiles": {"type": "object"}
+    "version": {
+      "const": 1
+    },
+    "manuscript_root": {
+      "type": "string"
+    },
+    "build_directory": {
+      "type": "string"
+    },
+    "harnesses": {
+      "type": "object",
+      "description": "Agent interfaces. Only \"opencode\" is supported (0.12.0+); it loads .agent/shared/skills and agent_local/skills in place through opencode.json. Legacy keys (claude, codex, copilot, codex-legacy, gemini) still validate but are deprecated and ignored.",
+      "properties": {
+        "opencode": {
+          "type": "object",
+          "properties": {
+            "skills_dir": {
+              "type": "string",
+              "deprecated": true,
+              "description": "Ignored since 0.12.0; skills are not copied."
+            }
+          },
+          "additionalProperties": true
+        },
+        "claude": {
+          "type": "object",
+          "deprecated": true,
+          "description": "Dropped in 0.12.0; ignored."
+        },
+        "codex": {
+          "type": "object",
+          "deprecated": true,
+          "description": "Dropped in 0.12.0; ignored."
+        },
+        "copilot": {
+          "type": "object",
+          "deprecated": true,
+          "description": "Dropped in 0.12.0; ignored."
+        },
+        "codex-legacy": {
+          "type": "object",
+          "deprecated": true,
+          "description": "Dropped in 0.12.0; ignored."
+        },
+        "gemini": {
+          "type": "object",
+          "deprecated": true,
+          "description": "Dropped in 0.12.0; ignored."
+        }
+      },
+      "additionalProperties": false
+    },
+    "routes": {
+      "type": "array"
+    },
+    "profiles": {
+      "type": "object"
+    }
   },
   "additionalProperties": true
 }

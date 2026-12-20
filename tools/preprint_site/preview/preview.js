@@ -120,8 +120,9 @@
   }
   function context(range) {
     const start = range.startContainer;
-    let section = "", equation = "";
+    let section = "", equation = "", anchor = "";
     for (const h of article.querySelectorAll("h3, h4")) if (before(h, start)) section = h.textContent.replace(/\s+/g, " ").trim();
+    for (const a of article.querySelectorAll("[id]")) if (before(a, start) || a.contains(start)) anchor = a.id;
     let block = null;
     for (const b of article.querySelectorAll(".eqblock")) if (before(b, start) || b.contains(start)) block = b;
     if (block) {
@@ -129,7 +130,7 @@
       const tag = /\\tag\s*\{([^}]*)\}/.exec(tex);
       equation = (tag ? "(" + tag[1] + ") " : "") + (block.dataset.label || block.id || "");
     }
-    return { section, equation };
+    return { section, equation, anchor };
   }
 
   document.addEventListener("mouseup", (ev) => {
@@ -156,7 +157,7 @@
     if (!sel) return;
     const range = sel.getRangeAt(0);
     const ctx = context(range);
-    pending = { text: selectionText(range), section: ctx.section, equation: ctx.equation, page: location.pathname };
+    pending = { text: selectionText(range), section: ctx.section, equation: ctx.equation, page: location.pathname, anchor: ctx.anchor };
     quote.textContent = pending.text;
     where.textContent = [ctx.section && "Section: " + ctx.section, ctx.equation && "After equation " + ctx.equation].filter(Boolean).join(" · ");
     note.textContent = "";
@@ -170,8 +171,8 @@
   function closePanel() { stopDictation(); panel.hidden = true; pending = null; box.value = ""; note.textContent = ""; }
 
   // Dictation with the browser's own speech recognition (Chrome, Edge, Safari).
-  // Electron, and so VS Code's Simple Browser, exposes the API but cannot reach a
-  // recognition service, so the button stays hidden there and in Firefox.
+  // Electron-based webviews expose the API but cannot reach a recognition
+  // service, so the button stays hidden there and in Firefox.
   const mic = panel.querySelector(".pa-mic");
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognizer = null;
@@ -237,10 +238,16 @@
         body: JSON.stringify({ ...pending, question: box.value }) });
       if (!res.ok) throw new Error(res.status);
       const q = await res.json();
-      const copied = await copy(q.prompt);
       const loc = q.source ? ` (${q.source.file}:${q.source.lines[0]})` : "";
-      closePanel();
-      showToast(`Question #${q.id}${loc} sent to the agent${copied ? "; prompt also copied to the clipboard" : ""}.`);
+      if (q.delivery && q.delivery.delivered) {
+        closePanel();
+        showToast(`Question #${q.id}${loc} queued in OpenCode session ${q.delivery.session}${q.delivery.created ? " (new)" : ""}.`);
+      } else {
+        const copied = await copy(q.prompt);
+        closePanel();
+        showToast(`Question #${q.id}${loc} saved; OpenCode not reached (${(q.delivery && q.delivery.error) || "unknown"}). `
+          + `It is retried with the next question${copied ? "; prompt copied to the clipboard" : ""}.`);
+      }
     } catch (e) {
       note.textContent = "could not reach the preview server: " + e.message;
     }

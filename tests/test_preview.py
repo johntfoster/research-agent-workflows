@@ -1,4 +1,4 @@
-"""Tests for the live preview (watch.py) and its question inbox (ask_inbox.py); no TeX needed."""
+"""Tests for the live preview (watch.py), its inbox (ask_inbox.py) and Ask -> OpenCode (ask_router.py); no TeX needed."""
 import json
 import os
 from pathlib import Path
@@ -10,6 +10,7 @@ import unittest
 import urllib.request
 
 import test_preprint_site as base
+from opencode_stub import StubOpenCode
 
 TOOLS = base.TOOLS
 
@@ -31,7 +32,11 @@ class PreviewTests(unittest.TestCase):
             "The stored elastic energy of the spring is quadratic\n"
             "in the stretch $x$, with stiffness $k$ fixed by the material.\n"
             "\\begin{equation} W \\label{eq:energy} \\end{equation}\n")
-        self.env = {**os.environ, "PREPRINT_SITE_ROOT": str(self.root)}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("OPENCODE_")}
+        self.env["PREPRINT_SITE_ROOT"] = str(self.root)
+        # Never reach a real OpenCode server from the tests.
+        self.env["OPENCODE_SERVER_URL"] = "http://127.0.0.1:9"
+        self.env["OPENCODE_SERVER_PASSWORD"] = "unused"
         self.procs = []
 
     def tearDown(self):
@@ -63,6 +68,7 @@ class PreviewTests(unittest.TestCase):
         self.assertIn("after equation (1) eq:energy", q["prompt"])
         self.assertIn("> The stored elastic energy", q["prompt"])
         self.assertTrue(q["prompt"].rstrip().endswith("Why quadratic?"))
+        self.assertIn("```tex\nThe stored elastic energy of the spring is quadratic\nin the stretch $x$", q["prompt"])
         rows = (self.root / ".agent-runtime" / "preview" / "questions.jsonl").read_text().splitlines()
         self.assertEqual(json.loads(rows[0])["status"], "new")
 
@@ -72,7 +78,7 @@ class PreviewTests(unittest.TestCase):
         (d / "questions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
         return d / "questions.jsonl"
 
-    def test_inbox_peek_take_and_hook(self):
+    def test_inbox_peek_take_and_all(self):
         row = {"id": "a1", "time": "2026-01-01T00:00:00", "status": "new", "prompt": "About sec.tex:2:\n\n> x\n\nWhy?\n"}
         path = self.write_inbox(row, {**row, "id": "b2", "status": "delivered"})
         peek = self.inbox("--peek").stdout
@@ -83,52 +89,78 @@ class PreviewTests(unittest.TestCase):
         self.assertNotIn('"status": "new"', path.read_text())      # now delivered
         self.assertIn("no new questions", self.inbox().stdout)
         self.assertIn("b2", self.inbox("--all").stdout)
-        # Hook: only under Claude Code (Copilot also reads .claude/settings.json).
-        self.write_inbox({**row, "id": "z9"})
-        self.env["ASK_HOOK_HARNESS"] = "copilot"
-        self.assertEqual(self.inbox("--hook", stdin="{}").stdout, "")
-        self.assertIn('"status": "new"', path.read_text())          # left for a Claude session
-        self.env["ASK_HOOK_HARNESS"] = "claude"
-        self.assertIn("preview question z9", self.inbox("--hook", stdin="{}").stdout)
-        # Hook: nothing to add gives no output; a new question becomes additionalContext.
-        self.assertEqual(self.inbox("--hook", stdin="{}").stdout, "")
-        self.write_inbox({**row, "id": "c3"})
-        hook = json.loads(self.inbox("--hook", stdin='{"prompt": "hi"}').stdout)
-        ctx = hook["hookSpecificOutput"]["additionalContext"]
-        self.assertEqual(hook["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
-        self.assertIn("preview question c3", ctx)
-        self.assertEqual(self.inbox("--hook", stdin="{}").stdout, "")
-        # A damaged inbox never blocks the user's message.
-        path.write_text("{not json\n")
-        res = self.inbox("--hook", stdin="{}")
-        self.assertEqual((res.returncode, res.stdout), (0, ""))
 
     def router(self, *args) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(TOOLS / "ask_router.py"), *args], cwd=self.root,
                               env=self.env, capture_output=True, text=True)
 
-    def test_router_gives_each_question_to_the_most_recent_receiver(self):
-        a = subprocess.Popen(["sleep", "60"]); b = subprocess.Popen(["sleep", "60"])
-        self.procs += [a, b]
-        row = {"id": "q1", "time": "2026-01-01T00:00:00", "status": "new", "prompt": "Why?\n"}
+    def stub(self) -> StubOpenCode:
+        stub = StubOpenCode().start()
+        self.addCleanup(stub.stop)
+        self.env.update(OPENCODE_SERVER_URL=stub.url, OPENCODE_SERVER_PASSWORD=stub.password)
+        return stub
+
+    def test_router_queues_in_most_recent_session_of_this_checkout(self):
+        stub = self.stub()
+        root = str(self.root.resolve())
+        stub.add_session("ses_old", root, 1000)
+        stub.add_session("ses_recent", root, 3000)
+        stub.add_session("ses_archived", root, 9000, archived=True)
+        stub.add_session("ses_elsewhere", "/some/other/repo", 8000)
+        row = {"id": "q1", "time": "2026-01-01T00:00:00", "status": "new",
+               "prompt": "About sec.tex:2:\n\n> x\n\nWhy?\n"}
         path = self.write_inbox(row)
-        self.assertEqual(self.router("--register", "A", "--pid", str(a.pid), "--active").returncode, 0)
-        time.sleep(0.05)
-        self.router("--register", "B", "--pid", str(b.pid), "--active")
-        self.assertEqual(json.loads(self.router("--claim-for", "A").stdout), [])       # not the target
-        self.assertIn('"status": "new"', path.read_text())
-        self.assertEqual([r["id"] for r in json.loads(self.router("--claim-for", "B").stdout)], ["q1"])
-        self.assertIn('"delivered_to": "B"', path.read_text())
-        self.router("--requeue", "q1")                                                  # a failed delivery
-        self.assertIn('"status": "new"', path.read_text())
-        self.router("--register", "B", "--pid", str(b.pid), "--idle")                   # B steps aside
-        self.assertEqual([r["id"] for r in json.loads(self.router("--claim-for", "A").stdout)], ["q1"])
-        self.write_inbox({**row, "id": "q2"})
-        self.router("--register", "B", "--pid", str(b.pid), "--active")
-        b.terminate(); b.wait()                                                         # B's process ends
-        self.assertEqual([r["id"] for r in json.loads(self.router("--claim-for", "A").stdout)], ["q2"])
-        status = self.router("--status").stdout
-        self.assertIn("* A", status)
+        res = self.router()
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(stub.violations, [])
+        out = json.loads(res.stdout)
+        self.assertEqual((out["session"], out["created"]), ("ses_recent", False))
+        prompt = [r for r in stub.requests if r[1].endswith("/prompt")][0]
+        self.assertEqual(prompt[3]["delivery"], "queue")
+        self.assertTrue(prompt[3]["id"].startswith("msg_"))
+        self.assertIn("preview question q1", prompt[3]["text"])
+        self.assertIn("Why?", prompt[3]["text"])
+        saved = json.loads(path.read_text())
+        self.assertEqual((saved["status"], saved["session"]), ("delivered", "ses_recent"))
+        # Idempotent: the same question again uses the same message id and session.
+        self.write_inbox({**row, "session": "ses_recent"})
+        self.assertEqual(self.router().returncode, 0)
+        prompts = [r for r in stub.requests if r[1].endswith("/prompt")]
+        self.assertEqual(prompts[0][3]["id"], prompts[1][3]["id"])
+        self.assertEqual(len(stub.items), 1)
+        self.assertNotIn(stub.password, res.stdout + res.stderr)
+
+    def test_router_creates_a_questions_session_and_retries_failures(self):
+        stub = self.stub()
+        stub.add_session("ses_elsewhere", "/some/other/repo", 8000)
+        stub.fail_prompts = 1
+        path = self.write_inbox({"id": "q7", "time": "2026-01-01T00:00:00", "status": "new", "prompt": "Why?\n"})
+        first = self.router()
+        self.assertEqual(first.returncode, 1)                      # 502: kept in the inbox
+        self.assertEqual(json.loads(path.read_text())["status"], "new")
+        self.assertIn("502", json.loads(path.read_text())["error"])
+        pinned = json.loads(path.read_text())["session"]
+        self.assertEqual(set(stub.sessions), {"ses_elsewhere", pinned})   # created on the first attempt
+        second = self.router()
+        self.assertEqual(second.returncode, 0, second.stdout)
+        self.assertEqual(stub.violations, [])
+        out = json.loads(second.stdout)
+        self.assertEqual(out["session"], pinned)
+        created = stub.sessions[out["session"]]
+        self.assertEqual(created["title"], f"[preview] {self.root.name}: questions")
+        self.assertEqual(created["location"]["directory"], str(self.root.resolve()))
+        self.assertTrue(out["session"].startswith("ses"))
+        self.assertNotEqual(out["session"][7:], out["message"][7:])     # independent derivations
+        self.assertIn(out["session"], self.router("--status").stdout)
+
+    def test_router_reports_an_unreachable_server(self):
+        path = self.write_inbox({"id": "q9", "time": "2026-01-01T00:00:00", "status": "new", "prompt": "Why?\n"})
+        res = self.router()
+        self.assertEqual(res.returncode, 1)
+        row = json.loads(path.read_text())
+        self.assertEqual(row["status"], "new")
+        self.assertIn("unreachable", row["error"])
+        self.assertIn("unavailable", self.router("--status").stdout)
 
     def test_start_preview_starts_once_reports_and_stops(self):
         port = free_port()
@@ -150,22 +182,6 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(run("--stop").returncode, 0)
         self.assertEqual(run("--status").returncode, 1)
 
-    def test_vscode_extension_package(self):
-        sys.path.insert(0, str(TOOLS))
-        import install_vscode_extension as inst
-        out = Path(self.root) / "vsix"
-        vsix = inst.package(out)
-        import zipfile
-        with zipfile.ZipFile(vsix) as z:
-            m = json.loads(z.read("extension/package.json"))
-            self.assertEqual(m["version"], inst.version())
-            self.assertIn("ask_router.py", " ".join(m["activationEvents"]))
-            self.assertIn('Version="%s"' % inst.version(), z.read("extension.vsixmanifest").decode())
-        node = __import__("shutil").which("node")
-        if node:
-            res = subprocess.run([node, "--check", str(TOOLS / "vscode" / "extension.js")], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, res.stderr)
-
     def test_hold_expiry_and_request_files(self):
         w = [sys.executable, str(TOOLS / "watch.py")]
         d = self.root / ".agent-runtime" / "preview"
@@ -181,6 +197,8 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue((d / "rebuild-request").exists())
 
     def test_server_injects_preview_and_queues_questions(self):
+        stub = self.stub()
+        stub.add_session("ses_live", str(self.root.resolve()), 5000)
         port = free_port()
         out = self.root / ".agent-runtime" / "preview"
         p = subprocess.Popen([sys.executable, str(TOOLS / "watch.py"), "--port", str(port)],
@@ -211,6 +229,11 @@ class PreviewTests(unittest.TestCase):
         q = json.load(urllib.request.urlopen(req, timeout=5))
         self.assertEqual(q["source"], {"file": "sec.tex", "lines": [2, 2], "matched_words": 8, "selected_words": 8})
         self.assertIn(q["id"], (out / "questions.jsonl").read_text())
+        self.assertEqual((q["delivery"]["delivered"], q["delivery"]["session"]), (True, "ses_live"))
+        self.assertNotIn(stub.password, json.dumps(q))                # the browser never sees it
+        self.assertEqual(stub.violations, [])
+        sent = [r for r in stub.requests if r[1].endswith("/prompt")][0][3]
+        self.assertIn("```tex\nThe stored elastic energy of the spring is quadratic", sent["text"])
         req = urllib.request.Request(url + "/__rebuild", method="POST", data=b"")
         self.assertTrue(json.load(urllib.request.urlopen(req, timeout=5))["queued"])
 

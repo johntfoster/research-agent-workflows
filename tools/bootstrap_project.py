@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from research_project import CORE, DEFAULT_PROTECTED, CATEGORIES
+import install_devcontainer
 
 
 def create(dest, project_id, repository, revision, title):
@@ -27,6 +28,8 @@ def create(dest, project_id, repository, revision, title):
     shutil.copytree(CORE/'templates/hooks',dest/'.githooks')
     workflows=dest/'.github/workflows';workflows.mkdir(parents=True)
     (workflows/'pages.yml').write_text((CORE/'templates/workflows/pages.yml').read_text().replace('__SHARED_REVISION__',revision))
+    install_devcontainer.install(dest,check=False,force=False,project=project_id)
+    (dest/'opencode.json').write_text(json.dumps({'$schema':'https://opencode.ai/config.json','instructions':['.agent/shared/AGENTS.shared.md'],'skills':['.agent/shared/skills','agent_local/skills']},indent=2)+'\n')
     (dest/'tools').mkdir();(dest/'tools/agentctl').symlink_to('../.agent/shared/tools/agentctl')
     subprocess.run(['git','-C',str(dest),'update-index','--add','--cacheinfo',f'160000,{revision},.agent/shared'],check=True)
     subprocess.run(['git','-C',str(dest),'config','core.hooksPath','.githooks'],check=True)

@@ -1,6 +1,6 @@
 ---
 name: latex-build
-description: Build LaTeX manuscripts with latexmk from the repository's own configuration when a build or validation is needed. Editor-independent; no VS Code or LaTeX Workshop.
+description: Build LaTeX manuscripts with latexmk from the repository's own configuration when a build or validation is needed. Editor-independent; needs only latexmk and the TeX engine.
 ---
 
 # LaTeX Build (latexmk)

@@ -1,0 +1,45 @@
+{
+  "name": "__PROJECT__",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "waitFor": "postCreateCommand",
+  "forwardPorts": [8765, 4096],
+  "portsAttributes": {
+    "8765": {
+      "label": "Manuscript preview (keep private)",
+      "onAutoForward": "notify"
+    },
+    "4096": {
+      "label": "OpenCode web (keep private)",
+      "onAutoForward": "silent"
+    }
+  },
+  "secrets": {
+    "ANTHROPIC_API_KEY": {
+      "description": "Optional: your own Anthropic key for OpenCode. Any one provider key is enough."
+    },
+    "OPENAI_API_KEY": {
+      "description": "Optional: your own OpenAI key for OpenCode."
+    },
+    "OPENROUTER_API_KEY": {
+      "description": "Optional: your own OpenRouter key for OpenCode."
+    },
+    "OPENCODE_SERVER_PASSWORD": {
+      "description": "Optional: password for `opencode serve` (the web UI on port 4096)."
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [],
+      "settings": {
+        "files.watcherExclude": {
+          "**/.agent-runtime/**": true
+        }
+      }
+    }
+  }
+}

@@ -6,7 +6,9 @@ this repository at `.agent/shared` as a pinned submodule.
 
 ## Consumer contract
 
-- Open the paper repository—not a portfolio superproject—as the VS Code root.
+- Use OpenCode (2.x) as the agent, started in the paper repository—not a
+  portfolio superproject. OpenCode is the only supported agent interface; plain
+  `AGENTS.md` instructions stay readable by anyone.
 - Keep paper-specific authority in the paper's root `AGENTS.md`.
 - Configure routing and repository-specific checks in `agent-profile.json`.
 - Keep incubating paper-specific skills in `agent_local/skills/`.
@@ -16,26 +18,24 @@ Initialize a fresh clone with:
 
 ```sh
 git submodule update --init --recursive
+python3 .agent/shared/tools/sync_agent_workflows.py   # AGENTS.md block + opencode.json
 tools/agentctl check
 ```
 
-Activate only routed skills for a harness, for example:
+The paper's `opencode.json` lists `.agent/shared/skills` and
+`agent_local/skills` under `skills`, so OpenCode loads both catalogs in place;
+nothing is copied. Route a task to the smallest relevant skill set with:
 
 ```sh
 tools/agentctl route "audit the derivation"
-tools/agentctl activate codex "audit the derivation"
+tools/agentctl activate "audit the derivation"          # same selection, plus --provision
+tools/agentctl activate --skill commit --profile manuscript --profile research
 ```
 
-Install an exact working set instead of a task route by naming skills or
-profiles directly. Repeat the flags to build a set:
-
-```sh
-tools/agentctl activate copilot --skill commit --profile manuscript --profile research
-```
-
-`--skill` installs one exact catalog name; `--profile` installs every skill
-matching that profile's declared globs. Unknown names fail instead of
-installing nothing, so a typo cannot silently produce an empty harness.
+`--skill` selects one exact catalog name; `--profile` every skill matching that
+profile's declared globs. Unknown names fail instead of selecting nothing.
+`--target DIR` additionally copies the selection into a repository-relative
+directory (for sandboxes that cannot read the catalogs).
 
 Submodule updates are explicit paper commits. A core release never changes a
 paper until that paper advances its pinned commit and passes its own checks.
@@ -58,8 +58,8 @@ provide triage and coverage evidence, not invented reasoning or scientific proof
 See `templates/README.md` for hooks and reusable workflows. Manuscript builds are
 explicit, disabled by default, and rejected while a manifest is frozen.
 
-Run `python3 -m pip install -r requirements-test.txt` then
-`python3 -m unittest discover -s tests -v` before releasing a core revision.
+Run `uv run --no-project --with-requirements requirements-test.txt --with matplotlib
+python -m unittest discover -s tests` before releasing a core revision.
 Consumer repositories advance pins only through separate tested commits.
 
 ## HTML preprint companion site (v0.5.0)
@@ -83,14 +83,16 @@ hyphenations on wide screens (v0.6.0).
 
 For writing and review, `watch.py` serves a live preview (v0.7.0) that
 re-renders after each PDF build, so the reviewed page always follows the PDF
-that will be submitted; open it in VS Code's Simple Browser. It rebuilds per
-unit of work rather than per save (`--request`, `--hold`/`--release`, settle,
-cap, cooldown, no rebuild without an open page). Selecting text there and
-pressing Ask queues the question with its TeX source lines for the agent
-(`ask_inbox.py`; a Claude Code prompt hook delivers it automatically).
+that will be submitted; open the printed address in any browser (on a remote
+machine through an SSH forward or the tailnet). It rebuilds per unit of work
+rather than per save (`--request`, `--hold`/`--release`, settle, cap, cooldown,
+no rebuild without an open page). Selecting text there and pressing Ask sends
+the question, its TeX source lines and page anchor straight into the project's
+live OpenCode session as a queued message (`ask_router.py`, v0.12.0); the
+preview server calls OpenCode, so the browser never sees its credentials.
 
 ```sh
-python3 .agent/shared/tools/preprint_site/watch.py               # then Simple Browser: Show
+python3 .agent/shared/tools/preprint_site/start_preview.py       # prints the address
 ```
 
 A paper's `pages.yml` passes the last command as `build-argv` to
@@ -102,10 +104,30 @@ and marked keep their own licenses (`tools/preprint_site/static/vendor/THIRD_PAR
 
 The four collaboration checkpoints live in `AGENTS.shared.md`. They preserve
 project-specific scientific authority and do not expand task authorization.
-Consumers declare harness targets in `agent-profile.json`. After initializing
-the exact shared submodule, run `python3 .agent/shared/tools/sync_agent_workflows.py`
-from the consumer root; `--check` detects stale copies and instruction bridges.
-This installs every shared skill and non-shadowing local skill without environment
-provisioning. Changed existing copies are preserved under ignored
-`.agent-runtime/workflow-backups/`; unrelated third-party skills are retained.
-Generated copies must not be edited as their source of truth.
+After initializing the exact shared submodule, run
+`python3 .agent/shared/tools/sync_agent_workflows.py` from the consumer root. It
+maintains the managed block in `AGENTS.md` and merges `opencode.json`; `--check`
+reports drift and any legacy bridges from releases before 0.12, and
+`--prune-legacy` removes the generated ones (see the 0.12.0 migration notes in
+`CHANGELOG.md`). A local skill must not reuse a shared skill's name: OpenCode
+would register both, so sync and `agentctl check` reject it.
+
+## OpenCode in Codespaces and devcontainers (v0.12.0)
+
+`python3 .agent/shared/tools/install_devcontainer.py` writes a `.devcontainer/`
+built from the paper's own environment files (`environment.yml`, an optional
+`conda-lock.yml`, `moose-stack.yml` for MOOSE projects, `scripts/setup-env.sh`)
+plus OpenCode 2.6.5 from its official npm package with a pinned sha512. It adds
+no editor or agent extensions and no default model provider.
+
+For collaborators opening a Codespace:
+
+1. Add your own model provider key as a Codespaces secret (for example
+   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`); none is
+   configured by default.
+2. Run `opencode` in the terminal for the terminal UI, or
+   `OPENCODE_SERVER_PASSWORD=<choose one> opencode serve --hostname 127.0.0.1 --port 4096`
+   and open the forwarded port 4096 for the web UI. Keep forwarded ports private.
+3. Optional: `python3 .agent/shared/tools/preprint_site/start_preview.py` serves
+   the manuscript preview on port 8765; Ask questions go into your OpenCode
+   session.

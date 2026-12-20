@@ -22,7 +22,7 @@ class AgentctlTests(unittest.TestCase):
         shutil.copytree(
             CORE,
             self.paper / ".agent" / "shared",
-            ignore=shutil.ignore_patterns(".git", ".agent-runtime", "__pycache__", "*.pyc"),
+            ignore=shutil.ignore_patterns(".git", ".agent-runtime", ".openclaw", "__pycache__", "*.pyc"),
         )
         (self.paper / "tools").mkdir()
         (self.paper / "tools" / "agentctl").symlink_to("../.agent/shared/tools/agentctl")
@@ -86,30 +86,41 @@ class AgentctlTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("duplicate skill", result.stderr)
 
-    def test_activation_copies_routed_skill(self) -> None:
-        result = self.run_tool("activate", "codex", "verify a citation")
+    def test_activation_selects_without_copying_for_opencode(self) -> None:
+        result = self.run_tool("activate", "opencode", "verify a citation", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.paper / ".agents/skills/latex-citation-verifier/SKILL.md").is_file())
-        self.assertFalse((self.paper / ".agents/skills/setup-moose-conda").exists())
+        value = json.loads(result.stdout)
+        self.assertIn("latex-citation-verifier", value["skills"])
+        self.assertIn("in place", value["target"])
+        for legacy in (".agents", ".claude", ".opencode", ".github"):
+            self.assertFalse((self.paper / legacy).exists(), legacy)
+        # The harness may be omitted.
+        result = self.run_tool("activate", "verify a citation", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["harness"], "opencode")
 
-    def test_activation_installs_named_skill_and_profile(self) -> None:
+    def test_activation_copies_named_skill_and_profile_to_explicit_target(self) -> None:
         result = self.run_tool(
-            "activate", "codex", "--skill", "commit", "--profile", "manuscript"
+            "activate", "--skill", "commit", "--profile", "manuscript", "--target", ".agent-runtime/skills"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.paper / ".agents/skills/commit/SKILL.md").is_file())
-        self.assertTrue((self.paper / ".agents/skills/latex-derivation-auditor/SKILL.md").is_file())
-        self.assertTrue((self.paper / ".agents/skills/latex-manuscript-request-router/SKILL.md").is_file())
-        self.assertFalse((self.paper / ".agents/skills/setup-moose-conda").exists())
+        target = self.paper / ".agent-runtime/skills"
+        self.assertTrue((target / "commit/SKILL.md").is_file())
+        self.assertTrue((target / "latex-derivation-auditor/SKILL.md").is_file())
+        self.assertFalse((target / "setup-moose-conda").exists())
 
-    def test_activation_rejects_unknown_skill_and_profile(self) -> None:
-        missing_skill = self.run_tool("activate", "codex", "--skill", "no-such-skill")
+    def test_activation_rejects_dropped_harness_unknown_skill_and_profile(self) -> None:
+        for harness in ("claude", "codex", "copilot"):
+            dropped = self.run_tool("activate", harness, "verify a citation")
+            self.assertEqual(dropped.returncode, 2)
+            self.assertIn("no longer supported", dropped.stderr)
+        missing_skill = self.run_tool("activate", "opencode", "--skill", "no-such-skill")
         self.assertEqual(missing_skill.returncode, 2)
         self.assertIn("unknown skill", missing_skill.stderr)
-        missing_profile = self.run_tool("activate", "codex", "--profile", "no-such-profile")
+        missing_profile = self.run_tool("activate", "opencode", "--profile", "no-such-profile")
         self.assertEqual(missing_profile.returncode, 2)
         self.assertIn("unknown dependency profile", missing_profile.stderr)
-        no_selection = self.run_tool("activate", "codex")
+        no_selection = self.run_tool("activate", "opencode")
         self.assertEqual(no_selection.returncode, 2)
         self.assertIn("provide a query", no_selection.stderr)
 
@@ -150,76 +161,122 @@ class AgentctlTests(unittest.TestCase):
             result = self.run_tool("route", query, "--json")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["skills"][0]["name"], expected)
-        script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
-        def sync(*args):
-            return subprocess.run(["python3", str(script), *args], cwd=self.paper, text=True, capture_output=True)
-        self.assertEqual(sync("--check").returncode, 1)
-        result = sync()
+        self.assertEqual(self.sync("--check").returncode, 1)
+        result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("# Paper instructions", (self.paper / "AGENTS.md").read_text())
-        self.assertEqual(sync("--check").returncode, 0)
-        self.assertEqual(json.loads(sync().stdout)["updated"], [])
-        altered = self.paper / ".agents/skills/scientific-authority-resolver/SKILL.md"
-        altered.write_text("local changed copy")
-        self.assertEqual(sync("--check").returncode, 1)
-        self.assertEqual(sync().returncode, 0)
-        backups = list((self.paper / ".agent-runtime/workflow-backups").rglob("SKILL.md"))
-        self.assertTrue(any(x.read_text() == "local changed copy" for x in backups))
-        self.assertEqual(sync("--check").returncode, 0)
+        self.assertEqual(self.sync("--check").returncode, 0)
 
-    def test_sync_manages_preview_hooks_only_in_preprint_site_papers(self) -> None:
+    def sync(self, *args: str) -> subprocess.CompletedProcess[str]:
         script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
-        settings = self.paper / ".claude/settings.json"
-        settings.parent.mkdir(parents=True, exist_ok=True)
-        own = {"type": "command", "command": "echo mine"}
-        prototype = {"type": "command", "command": "python3 agent_local/tools/preview_ask_router.py --wait"}
-        settings.write_text(json.dumps({"model": "x", "hooks": {"Stop": [{"hooks": [own, prototype]}]}}))
-        def sync(*args):
-            return subprocess.run(["python3", str(script), *args], cwd=self.paper, text=True, capture_output=True)
-        # Not a preprint-site paper: the managed hooks are removed, the user's kept.
-        self.assertEqual(sync().returncode, 0)
-        data = json.loads(settings.read_text())
-        self.assertEqual(data["hooks"], {"Stop": [{"hooks": [own]}]})
-        self.assertEqual(data["model"], "x")
-        # A preprint-site paper gets the preview hooks once.
-        (self.paper / "site").mkdir(exist_ok=True)
-        (self.paper / "site/site.json").write_text("{}")
-        self.assertEqual(sync("--check").returncode, 1)
-        self.assertEqual(sync().returncode, 0)
-        hooks = json.loads(settings.read_text())["hooks"]
-        self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"})
-        stop = [h for g in hooks["Stop"] for h in g["hooks"]]
-        self.assertEqual(stop[0], own)
-        self.assertTrue(stop[1]["asyncRewake"] and "preprint_site/ask_router.py" in stop[1]["command"])
-        self.assertEqual(sync("--check").returncode, 0)
-        self.assertEqual(json.loads(sync().stdout)["updated"], [])
-        settings.write_text("{broken")
-        self.assertEqual(sync().returncode, 2)
+        return subprocess.run(["python3", str(script), *args], cwd=self.paper, text=True, capture_output=True)
 
-    def test_sync_preserves_unrelated_skills_and_rejects_broken_bridges(self) -> None:
-        script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
-        unrelated = self.paper / ".agents/skills/private-tool/SKILL.md"
-        unrelated.parent.mkdir(parents=True)
-        unrelated.write_text("keep local tool")
-        result = subprocess.run(["python3", str(script)], cwd=self.paper, capture_output=True)
+    def test_sync_writes_opencode_config_and_no_copies(self) -> None:
+        result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(unrelated.read_text(), "keep local tool")
-        (self.paper / "CLAUDE.md").write_text("<!-- shared-research-workflow:start -->")
-        result = subprocess.run(["python3", str(script)], cwd=self.paper, capture_output=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(sorted(report["updated"]), ["AGENTS.md", "opencode.json"])
+        config = json.loads((self.paper / "opencode.json").read_text())
+        self.assertEqual(config["skills"], [".agent/shared/skills", "agent_local/skills"])
+        self.assertEqual(config["instructions"], [".agent/shared/AGENTS.shared.md"])
+        for legacy in ("CLAUDE.md", "GEMINI.md", ".github", ".claude", ".agents", ".codex", ".opencode"):
+            self.assertFalse((self.paper / legacy).exists(), legacy)
+        self.assertEqual(json.loads(self.sync().stdout)["updated"], [])
+        self.assertEqual(self.run_tool("check").returncode, 0, self.run_tool("check").stdout)
+
+    def test_sync_merges_existing_opencode_config(self) -> None:
+        (self.paper / "opencode.json").write_text(json.dumps(
+            {"model": "x/y", "skills": ["extra/skills", "agent_local/skills"], "instructions": ["NOTES.md"]}))
+        self.assertEqual(self.sync().returncode, 0)
+        config = json.loads((self.paper / "opencode.json").read_text())
+        self.assertEqual(config["model"], "x/y")
+        self.assertEqual(config["skills"], [".agent/shared/skills", "agent_local/skills", "extra/skills"])
+        self.assertEqual(config["instructions"], [".agent/shared/AGENTS.shared.md", "NOTES.md"])
+        (self.paper / "opencode.json").write_text('{ // comment\n}')
+        result = self.sync()
         self.assertEqual(result.returncode, 2)
+        self.assertIn("not plain JSON", result.stderr)
 
-    def test_sync_migrates_legacy_symlink_without_touching_its_source(self) -> None:
-        original = self.paper / "old-skill"
-        original.mkdir()
-        (original / "SKILL.md").write_text("original local copy")
-        dest = self.paper / ".codex/skills/scientific-authority-resolver"
-        dest.parent.mkdir(parents=True)
-        dest.symlink_to(original)
-        script = self.paper / ".agent/shared/tools/sync_agent_workflows.py"
-        result = subprocess.run(["python3", str(script)], cwd=self.paper, capture_output=True)
+    def test_sync_rejects_local_shadow_by_frontmatter_name(self) -> None:
+        local = self.paper / "agent_local/skills/my-commit"
+        local.mkdir(parents=True)
+        (local / "SKILL.md").write_text("---\nname: commit\ndescription: local\n---\n")
+        result = self.sync()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("shadows shared skill: commit", result.stderr)
+
+    def test_legacy_profile_harnesses_are_deprecated_not_fatal(self) -> None:
+        manifest = json.loads((self.paper / "agent-profile.json").read_text())
+        manifest["harnesses"] = {"claude": {"skills_dir": ".claude/skills"},
+                                 "opencode": {"skills_dir": ".opencode/skills"}}
+        (self.paper / "agent-profile.json").write_text(json.dumps(manifest))
+        result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(dest.is_symlink())
-        self.assertEqual((original / "SKILL.md").read_text(), "original local copy")
+        self.assertTrue(any("claude" in n and "deprecated" in n for n in json.loads(result.stdout)["notes"]))
+        manifest["harnesses"] = {"vim": {}}
+        (self.paper / "agent-profile.json").write_text(json.dumps(manifest))
+        self.assertEqual(self.sync().returncode, 2)
+
+    def test_check_reports_and_prune_removes_only_generated_legacy(self) -> None:
+        shared = self.paper / ".agent/shared"
+        # Give the copied shared core a history with an older version of one skill.
+        skill = shared / "skills/commit/SKILL.md"
+        current = skill.read_text()
+        subprocess.run(["git", "init", "-q", str(shared)], check=True)
+        git = ["git", "-C", str(shared), "-c", "user.email=t@t", "-c", "user.name=t"]
+        skill.write_text("---\nname: commit\ndescription: old\n---\nold body\n")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", "old"], check=True)
+        skill.write_text(current)
+        subprocess.run([*git, "commit", "-qam", "new"], check=True)
+        self.assertEqual(self.sync().returncode, 0)
+        # Generated: an older pinned copy, a current copy, a symlink, a bridge file, the hooks.
+        old = self.paper / ".claude/skills/commit"
+        shutil.copytree(shared / "skills/commit", old)
+        (old / "SKILL.md").write_text("---\nname: commit\ndescription: old\n---\nold body\n")
+        shutil.copytree(shared / "skills/latex-build", self.paper / ".opencode/skills/latex-build")
+        (self.paper / ".agents/skills").mkdir(parents=True)
+        (self.paper / ".agents/skills/latex-build").symlink_to("../../.opencode/skills/latex-build")
+        (self.paper / "CLAUDE.md").write_text(
+            (self.paper / "AGENTS.md").read_text().replace("# Paper instructions\n", ""))
+        own = {"type": "command", "command": "echo mine"}
+        managed = {"type": "command", "command": "python3 x/.agent/shared/tools/preprint_site/ask_router.py --wait"}
+        (self.paper / ".claude/settings.json").write_text(json.dumps(
+            {"model": "m", "hooks": {"Stop": [{"hooks": [own, managed]}], "SessionEnd": [{"hooks": [managed]}]}}))
+        # Manual: a hand-edited copy and a bridge file with the user's own text.
+        edited = self.paper / ".github/skills/commit"
+        edited.mkdir(parents=True)
+        (edited / "SKILL.md").write_text("hand edited")
+        (self.paper / "GEMINI.md").write_text("my own notes\n")
+        check = self.sync("--check")
+        self.assertEqual(check.returncode, 1)
+        kinds = {i["path"]: i["kind"] for i in json.loads(check.stdout)["legacy"]}
+        self.assertEqual(kinds[".claude/skills/commit"], "generated")
+        self.assertEqual(kinds[".opencode/skills/latex-build"], "generated")
+        self.assertEqual(kinds[".agents/skills/latex-build"], "generated")
+        self.assertEqual(kinds["CLAUDE.md"], "generated")
+        self.assertEqual(kinds[".claude/settings.json"], "generated")
+        self.assertEqual(kinds[".github/skills/commit"], "manual")
+        self.assertEqual(kinds["GEMINI.md"], "manual")
+        failures = self.run_tool("check", "--json")
+        self.assertEqual(failures.returncode, 1)
+        self.assertTrue(any("duplicates skill 'commit'" in f for f in json.loads(failures.stdout)["failures"]))
+        result = self.sync("--prune-legacy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for gone in (".claude/skills", ".opencode", ".agents", "CLAUDE.md"):
+            self.assertFalse((self.paper / gone).exists(), gone)
+        self.assertEqual(json.loads((self.paper / ".claude/settings.json").read_text()),
+                         {"model": "m", "hooks": {"Stop": [{"hooks": [own]}]}})
+        self.assertEqual((edited / "SKILL.md").read_text(), "hand edited")
+        self.assertEqual((self.paper / "GEMINI.md").read_text(), "my own notes\n")
+        backups = self.paper / ".agent-runtime/workflow-backups/pre-0.12"
+        self.assertTrue((backups / ".claude/skills/commit/SKILL.md").is_file())
+        remaining = {i["path"] for i in json.loads(self.sync("--check").stdout)["legacy"]}
+        self.assertEqual(remaining, {".github/skills/commit", "GEMINI.md"})
+
+    def test_sync_rejects_broken_agents_bridge(self) -> None:
+        (self.paper / "AGENTS.md").write_text("<!-- shared-research-workflow:start -->")
+        self.assertEqual(self.sync().returncode, 2)
 
 
 if __name__ == "__main__":

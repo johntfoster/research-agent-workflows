@@ -109,10 +109,10 @@ Per-repository data (curated):
 ## Live preview while writing
 
 Start, open and stop the preview, and set up Ask delivery, with the
-preprint-preview skill (`start_preview.py`, the VS Code extension). The
+preprint-preview skill (`start_preview.py`). The
 watcher itself, `python3 .agent/shared/tools/preprint_site/watch.py`, serves the HTML preprint at `http://127.0.0.1:8765/` (the next free port if
-taken; the address is written to `.agent-runtime/preview/url`). In VS Code:
-Command Palette → "Simple Browser: Show" → that address. The preview follows
+taken; the address is written to `.agent-runtime/preview/url`); open it in any
+browser. The preview follows
 the PDF build, so what is reviewed is what will be submitted: equation numbers
 come from that build's aux, and the line capture is checked against its PDF.
 It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
@@ -135,11 +135,9 @@ It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
   always use three passes.
 - Ask: selecting text shows an Ask button. The question, the passage (formulas
   as TeX, line-break hyphens removed), its TeX source lines, section and
-  preceding equation go to `.agent-runtime/preview/questions.jsonl`, and a
-  ready prompt is copied to the clipboard. `ask_router.py` delivers each
-  question to the agent used last: Claude Code through hooks that
-  `sync_agent_workflows.py` installs, other agents in VS Code through the
-  Preprint Preview extension (preprint-preview skill). Agents can also read
+  preceding equation go to `.agent-runtime/preview/questions.jsonl`, and the
+  preview server queues each question in the project's live OpenCode session
+  (`ask_router.py`, preprint-preview skill). Agents can also read
   queued questions with `ask_inbox.py` (`--peek`, `--all`, `--json`). Ask is
   local only: the published site never contains it.
 
@@ -254,8 +252,8 @@ line (recorded by the script); a derivation anchor's is a substring. For a
 6. Add a `SITE_GOAL.md` (objective, how the site is built, acceptance
    criteria, per-example status, requests to the paper) and, if needed, a
    short local skill holding only that paper's publication limits.
-7. Install the Ask hook in the paper's `.claude/settings.json` (see Live
-   preview).
+7. Check Ask delivery with `T/ask_router.py --status` (see Live preview);
+   nothing is installed per harness.
 8. Render, build, run the width check, inspect every feature listed at the
    top, and run `T/audit_site.py`. The renderer handles `equation`, `align`,
    `gather`, `multline`, `flalign`, `eqnarray` and their starred forms; extra

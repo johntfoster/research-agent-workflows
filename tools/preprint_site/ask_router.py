@@ -1,44 +1,31 @@
 #!/usr/bin/env python3
-"""Deliver live-preview questions to the agent session the user used last.
+"""Deliver live-preview questions into the project's live OpenCode session.
 
-The live preview (watch.py) queues each "Ask" in
-.agent-runtime/preview/questions.jsonl. Receivers sign in to one session
-registry (.agent-runtime/preview/sessions/), and each new question goes to
-exactly one of them: the most recently used. Two kinds of receiver:
+The live preview (watch.py) records each "Ask" in
+.agent-runtime/preview/questions.jsonl and calls deliver_pending() server-side,
+so the browser never sees OpenCode's address or password. Each question goes,
+as a queued message, to one OpenCode session:
 
-- Claude Code sessions, through hooks that sync_agent_workflows.py installs in
-  .claude/settings.json (--wait, --end). A question wakes the session even when
-  it is idle (asyncRewake).
-- The VS Code extension (vscode/, installed by install_vscode_extension.py),
-  which pastes into an agent running in a VS Code terminal (Codex, Copilot CLI,
-  ...) or a chat panel (--register, --claim-for, --requeue).
+  target   the most recently active, non-archived root session whose location
+           is this checkout (the preview's repository root or worktree);
+  else     a new session titled "[preview] <repo>: questions" at that location.
 
-Modes:
+Delivery is idempotent: the message ID is derived from the checkout and the
+question ID, and the chosen session is recorded on the question, so a retry
+after a timeout never adds a second copy (OpenCode returns the original item).
+Questions that could not be delivered stay "new" with the error and are retried
+on the next Ask or by running this script.
 
-  --wait   asyncRewake hook on SessionStart, UserPromptSubmit and Stop.
-           Registers the session, then waits (one waiter per session) while the
-           Claude process lives. While the preview server answers, a new
-           question is claimed by the waiter of the target session only, printed
-           to stderr and the hook exits 2, which wakes that session even when it
-           is idle. Exits 0 quietly in every other case.
-  --end    SessionEnd hook: marks the session closed.
-  --register ID --pid PID [--active|--idle]
-           a non-hook receiver (the VS Code extension) signs in; --active stamps
-           it as the most recent session, --idle takes it out of the running.
-  --requeue ID,...
-           put claimed questions back in the queue (a delivery that failed).
-  --claim-for ID
-           print (JSON) and mark delivered the new questions if ID is the target,
-           else print []. Uses the same locks as the waiters.
-  --status print the session registry and which session would receive a question.
+Server discovery (tools/opencode_api.py): OPENCODE_SERVER_URL plus
+OPENCODE_SERVER_USERNAME/OPENCODE_SERVER_PASSWORD from the environment, else the
+local OpenCode background service. The same code runs on a workstation and in a
+Codespace where `opencode` or `opencode serve` is running.
 
-Target session: among sessions that are not closed and whose Claude process is
-alive, the one with the most recent UserPromptSubmit (start time breaks ties).
-If the target is busy (its waiter is between turns) the question stays queued
-and is delivered when its Stop hook re-arms the waiter, or with the next typed
-message through ask_inbox.py --hook. Other sessions never take it.
+    python3 .agent/shared/tools/preprint_site/ask_router.py            # deliver queued questions
+    python3 .agent/shared/tools/preprint_site/ask_router.py --status   # server and target session
+    python3 .agent/shared/tools/preprint_site/ask_router.py --dry-run  # show what would be sent
 
-Linux only (/proc). Standard library only; never raises out of a hook.
+Standard library only.
 """
 from __future__ import annotations
 
@@ -48,296 +35,142 @@ import json
 import os
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-ROOT = Path(os.environ.get("PREPRINT_SITE_ROOT") or os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()).resolve()
-PREVIEW = ROOT / ".agent-runtime" / "preview"
-INBOX = PREVIEW / "questions.jsonl"
-SESSIONS = PREVIEW / "sessions"
-REGISTRY_LOCK = SESSIONS / ".registry.lock"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import opencode_api  # noqa: E402
 
-POLL_S = 1.0             # inbox check interval
-SERVER_POLL_S = 5.0      # preview-server check interval
-MAX_LIFE_S = 20 * 3600   # below the hook timeout; Stop re-arms afterwards
+HEADER = ("PREVIEW QUESTION - asked from the manuscript's live HTML preview (select text -> Ask). "
+          "Answer it; it names the TeX source of the passage.")
 
 
-# ------------------------------------------------------------------ processes
-def claude_pid() -> int | None:
-    """Nearest ancestor process named claude: the session this hook belongs to."""
-    pid = os.getppid()
-    while pid > 1:
-        try:
-            if Path(f"/proc/{pid}/comm").read_text().strip() == "claude":
-                return pid
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            return None
-    return None
+def root_dir() -> Path:
+    return Path(os.environ.get("PREPRINT_SITE_ROOT") or Path.cwd()).resolve()
 
 
-def comm(pid: int | None) -> str | None:
+def inbox(root: Path) -> Path:
+    return root / ".agent-runtime" / "preview" / "questions.jsonl"
+
+
+def repo_name(root: Path) -> str:
+    """research-project.yml's id (the same in every worktree), else the directory name."""
     try:
-        return Path(f"/proc/{pid}/comm").read_text().strip() if pid else None
-    except OSError:
-        return None
+        return str(json.loads((root / "research-project.yml").read_text())["id"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return root.name
 
 
-def alive(e: dict) -> bool:
-    """The session's process still runs (same pid and process name as registered)."""
-    pid = e.get("pid", e.get("claude_pid"))
-    return comm(pid) is not None and comm(pid) == e.get("comm", "claude")
+def session_title(root: Path) -> str:
+    return f"[preview] {repo_name(root)}: questions"
 
 
-# ------------------------------------------------------------------- registry
-class locked:
-    def __init__(self, path: Path):
-        self.path = path
-
-    def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.fh = self.path.open("a+")
-        fcntl.flock(self.fh, fcntl.LOCK_EX)
-        return self.fh
-
-    def __exit__(self, *exc):
-        fcntl.flock(self.fh, fcntl.LOCK_UN)
-        self.fh.close()
+def message_text(q: dict) -> str:
+    return f"{HEADER}\n\n[preview question {q['id']}, asked {q['time']}]\n{q['prompt'].rstrip()}\n"
 
 
-def entry_path(sid: str) -> Path:
-    return SESSIONS / f"{sid}.json"
+def message_id(root: Path, q: dict) -> str:
+    return opencode_api.derive_id("msg_ask", "message", str(root), q["id"])
 
 
-def read_entries() -> list[dict]:
-    out = []
-    for f in SESSIONS.glob("*.json"):
-        try:
-            out.append(json.loads(f.read_text()))
-        except (OSError, ValueError):
-            pass
-    return out
+def last_active(s: dict) -> float:
+    t = s.get("time") or {}
+    return max(float(t.get(k) or 0) for k in ("updated", "viewed", "busy", "idle", "created"))
 
 
-def update_entry(sid: str, **fields) -> None:
-    with locked(REGISTRY_LOCK):
-        p = entry_path(sid)
-        try:
-            e = json.loads(p.read_text())
-        except (OSError, ValueError):
-            e = {"session_id": sid, "started": time.time(), "last_prompt": 0.0}
-        e.update(fields)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(e))
-        tmp.replace(p)
+def target_session(client: opencode_api.Client, root: Path) -> dict | None:
+    candidates = [s for s in client.sessions(str(root))
+                  if not (s.get("time") or {}).get("archived") and not s.get("parentID")
+                  and (s.get("location") or {}).get("directory") == str(root)]
+    return max(candidates, key=last_active) if candidates else None
 
 
-def target_session() -> str | None:
-    live = [e for e in read_entries() if not e.get("ended") and not e.get("idle") and alive(e)]
-    if not live:
-        return None
-    return max(live, key=lambda e: (e.get("last_prompt", 0.0), e.get("started", 0.0)))["session_id"]
+def deliver(client: opencode_api.Client, root: Path, q: dict) -> dict:
+    """Queue one question in the target session. Returns {session, message, created}."""
+    sid, created = q.get("session"), False
+    if not sid:
+        target = target_session(client, root)
+        if target:
+            sid = target["id"]
+        else:
+            sid = opencode_api.derive_id("ses_ask", "session", str(root), q["id"])
+            client.create_session(sid, session_title(root), str(root))
+            created = True
+        q["session"] = sid              # a retry goes to the same session (message IDs are per session)
+    mid = message_id(root, q)
+    client.prompt(sid, mid, message_text(q), delivery="queue",
+                  metadata={"source": "preprint-preview", "question": q["id"]})
+    return {"session": sid, "message": mid, "created": created}
 
 
-def prune() -> None:
-    """Drop entries of sessions whose Claude process is gone."""
-    with locked(REGISTRY_LOCK):
-        for e in read_entries():
-            if e.get("ended") or not alive(e):
-                sid = e.get("session_id", "")
-                for f in (entry_path(sid), SESSIONS / f"{sid}.lock"):
-                    try:
-                        f.unlink()
-                    except OSError:
-                        pass
-
-
-# ---------------------------------------------------------------------- inbox
-def server_up() -> bool:
-    """This repository's preview watcher answers at the address it wrote."""
-    try:
-        url = (PREVIEW / "url").read_text().strip().rstrip("/") + "/__state"
-        with urllib.request.urlopen(url, timeout=1.0) as r:
-            root = json.loads(r.read().decode()).get("root")
-        return root is None or Path(root).resolve() == ROOT
-    except Exception:  # noqa: BLE001 - any failure means "not serving"
-        return False
-
-
-def claim_if_target(sid: str) -> list[dict]:
-    """Under the inbox lock: if new questions exist and this session is the target, take them."""
-    if not INBOX.exists():
+def deliver_pending(root: Path | None = None, client: opencode_api.Client | None = None,
+                    only: str | None = None) -> list[dict]:
+    """Deliver every queued question (or just `only`). Returns one result per attempt."""
+    root = (root or root_dir()).resolve()
+    path = inbox(root)
+    if not path.exists():
         return []
-    with INBOX.open("r+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)      # same lock as watch.py and ask_inbox.py
-        rows = [json.loads(l) for l in fh if l.strip()]
-        new = [r for r in rows if r.get("status") == "new"]
-        if not new:
-            return []
-        with locked(REGISTRY_LOCK):
-            if target_session() != sid:
-                return []
-        for r in new:
-            r["status"] = "delivered"
-            r["delivered_to"] = sid
-        fh.seek(0)
-        fh.truncate()
-        fh.writelines(json.dumps(r) + "\n" for r in rows)
-    return new
-
-
-def render(rows: list[dict]) -> str:
-    body = "\n\n".join(f"[preview question {r['id']}, asked {r['time']}]\n{r['prompt'].rstrip()}" for r in rows)
-    return ("PREVIEW QUESTION - the user asked this from the manuscript's live HTML preview "
-            "(select text -> Ask); this is the user's question, delivered by the preview hook, "
-            "not a hook error. Answer it; each names the TeX source of the passage.\n\n" + body)
-
-
-# ---------------------------------------------------------------------- modes
-def wait(payload: dict) -> int:
-    sid = payload.get("session_id")
-    cpid = claude_pid()
-    if not sid or not cpid:
-        return 0
-    event = payload.get("hook_event_name", "")
-    fields = {"pid": cpid, "comm": "claude", "kind": "claude-code", "last_seen": time.time()}
-    if event == "UserPromptSubmit":
-        fields["last_prompt"] = time.time()
-    update_entry(sid, **fields)
-    prune()
-
-    lock = (SESSIONS / f"{sid}.lock").open("a+")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return 0                            # this session already has a waiter
-
-    t0 = time.time()
-    last_server, up = 0.0, False
-    last_sig, last_check = None, 0.0
-    while time.time() - t0 < MAX_LIFE_S:
-        if comm(cpid) != "claude":
-            return 0
-        now = time.time()
-        if now - last_server >= SERVER_POLL_S:
-            up, last_server = server_up(), now
-            last_sig = None                 # re-check the inbox after a server change
-        if up:
-            try:
-                st = INBOX.stat()
-                sig = (st.st_mtime_ns, st.st_size)
-            except OSError:
-                sig = None
-            # Re-check on change and every 15 s (the target may change without an inbox write).
-            if sig is not None and (sig != last_sig or now - last_check >= 15.0):
-                last_sig, last_check = sig, now
-                rows = claim_if_target(sid)
-                if rows:
-                    print(render(rows), file=sys.stderr, flush=True)
-                    return 2
-        time.sleep(POLL_S)
-    return 0
-
-
-def end(payload: dict) -> int:
-    sid = payload.get("session_id")
-    if sid:
-        update_entry(sid, ended=time.time())
-        prune()
-    return 0
-
-
-def status() -> int:
-    tgt = target_session()
-    for e in sorted(read_entries(), key=lambda e: e.get("last_prompt", 0.0)):
-        lk = SESSIONS / f"{e['session_id']}.lock"
-        waiting = False
-        if lk.exists():
-            with lk.open("a+") as fh:
-                try:
-                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    fcntl.flock(fh, fcntl.LOCK_UN)
-                except OSError:
-                    waiting = True
-        lp = time.strftime("%H:%M:%S", time.localtime(e["last_prompt"])) if e.get("last_prompt") else "-"
-        print(f"{'*' if e['session_id'] == tgt else ' '} {e['session_id']}  kind={e.get('kind', 'claude-code')} "
-              f"pid={e.get('pid', e.get('claude_pid'))} alive={alive(e)} waiting={waiting} last_prompt={lp} "
-              f"idle={bool(e.get('idle'))} ended={bool(e.get('ended'))}"
-              + (f" target={e['target']}" if e.get("target") else ""))
-    print(f"preview server up: {server_up()}; * = receives the next question")
-    return 0
-
-
-def register(sid: str, pid: int, active: bool | None, target: str | None) -> int:
-    c = comm(pid)
-    if not c:
-        return 1
-    fields = {"pid": pid, "comm": c, "kind": "vscode", "last_seen": time.time(), "ended": None}
-    if active is True:
-        fields.update(idle=False, last_prompt=time.time())
-    elif active is False:
-        fields["idle"] = True
-    if target is not None:
-        fields["target"] = target
-    update_entry(sid, **fields)
-    prune()
-    return 0
-
-
-def claim_for(sid: str) -> int:
-    try:
-        rows = claim_if_target(sid)
-    except Exception:  # noqa: BLE001
-        rows = []
-    print(json.dumps(rows))
-    return 0
-
-
-def requeue(ids: list[str]) -> int:
-    if not INBOX.exists():
-        return 0
-    with INBOX.open("r+") as fh:
+    results: list[dict] = []
+    with path.open("r+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
-        rows = [json.loads(l) for l in fh if l.strip()]
-        for r in rows:
-            if r.get("id") in ids:
-                r["status"] = "new"
-                r.pop("delivered_to", None)
-        fh.seek(0)
-        fh.truncate()
-        fh.writelines(json.dumps(r) + "\n" for r in rows)
-    return 0
+        rows = [json.loads(line) for line in fh if line.strip()]
+        pending = [r for r in rows if r.get("status") == "new" and (only is None or r["id"] == only)]
+        if pending:
+            try:
+                client = client or opencode_api.Client()
+            except opencode_api.OpenCodeError as exc:
+                client = None
+                for r in pending:
+                    r["error"] = str(exc)
+                    results.append({"id": r["id"], "delivered": False, "error": str(exc)})
+            if client is not None:
+                for r in pending:
+                    try:
+                        res = deliver(client, root, r)
+                    except opencode_api.OpenCodeError as exc:
+                        r["error"] = str(exc)
+                        results.append({"id": r["id"], "delivered": False, "error": str(exc)})
+                        continue
+                    r.update(status="delivered", session=res["session"], message=res["message"],
+                             delivered=time.strftime("%Y-%m-%dT%H:%M:%S"))
+                    r.pop("error", None)
+                    results.append({"id": r["id"], "delivered": True, **res})
+            fh.seek(0)
+            fh.truncate()
+            fh.writelines(json.dumps(r) + "\n" for r in rows)
+    return results
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--wait", action="store_true")
-    g.add_argument("--end", action="store_true")
-    g.add_argument("--status", action="store_true")
-    g.add_argument("--register", metavar="ID")
-    g.add_argument("--claim-for", metavar="ID")
-    g.add_argument("--requeue", metavar="IDS")
-    ap.add_argument("--pid", type=int)
-    ap.add_argument("--target")
-    a = ap.add_mutually_exclusive_group()
-    a.add_argument("--active", action="store_true")
-    a.add_argument("--idle", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true", help="show the server and the target session")
+    mode.add_argument("--dry-run", action="store_true", help="print queued messages without sending")
     args = ap.parse_args()
-    if args.status:
-        return status()
-    if args.register:
-        return register(args.register, args.pid or os.getppid(),
-                        True if args.active else False if args.idle else None, args.target)
-    if args.requeue:
-        return requeue(args.requeue.split(","))
-    if args.claim_for:
-        return claim_for(args.claim_for)
-    try:
-        payload = json.loads(sys.stdin.read() or "{}")
-        return wait(payload) if args.wait else end(payload)
-    except Exception:  # noqa: BLE001 - a hook must never disturb the session
+    root = root_dir()
+    if args.dry_run:
+        path = inbox(root)
+        rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.exists() else []
+        for r in (r for r in rows if r.get("status") == "new"):
+            print(f"--- {message_id(root, r)}\n{message_text(r)}")
         return 0
+    if args.status:
+        try:
+            client = opencode_api.Client()
+            target = target_session(client, root)
+        except opencode_api.OpenCodeError as exc:
+            print(f"OpenCode: unavailable ({exc})")
+            return 1
+        print(f"OpenCode: {client.base_url}")
+        print(f"location: {root}")
+        print("target session: " + (f"{target['id']} ({target.get('title', '')})" if target
+                                    else f"none; the next question creates \"{session_title(root)}\""))
+        return 0
+    results = deliver_pending(root)
+    for r in results:
+        print(json.dumps(r))
+    if not results:
+        print("no queued questions")
+    return 0 if all(r["delivered"] for r in results) else 1
 
 
 if __name__ == "__main__":

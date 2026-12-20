@@ -8,7 +8,9 @@ HTML from that build's aux, bbl and line breaks. With --build-pdf it runs
 latexmk itself when a source file is saved.
 
     python3 .agent/shared/tools/preprint_site/watch.py            # from the paper root
-    then, in VS Code: Command Palette -> "Simple Browser: Show" -> http://127.0.0.1:8765/
+    then open the printed address (http://127.0.0.1:8765/) in any browser; on a
+    remote machine use an SSH port forward, a tailnet address (--host) or the
+    Codespace's forwarded port.
 
 When it rebuilds (see watch_loop): after a unit of work, not after every save.
 The PDF build is the end of a unit - latexmk -pvc's rebuild on save for a
@@ -24,9 +26,10 @@ badge in the corner shows the state (waiting, on hold, out of date, building,
 updated) or the build error; the last good preview stays up when a build fails.
 
 Selecting text in the preview shows an "Ask" button: the question, the selected
-passage and its TeX source location go to .agent-runtime/preview/questions.jsonl
-and a ready-made prompt is copied to the clipboard. See ask_inbox.py for how an
-agent receives them.
+passage, its TeX source lines and the page/anchor go to
+.agent-runtime/preview/questions.jsonl, and the server (never the browser)
+queues them in the project's live OpenCode session (ask_router.py). A question
+that cannot be delivered stays queued and the page copies the prompt instead.
 
 Everything is written under .agent-runtime/preview/ (or --dir); site/manuscript,
 the published render, is never touched. Standard library only.
@@ -372,10 +375,25 @@ def make_prompt(q: dict) -> str:
         where.append(f"section \"{q['section']}\"")
     if q.get("equation"):
         where.append(f"after equation {q['equation']}")
+    if q.get("page"):
+        where.append(f"preview page {q['page']}" + (f"#{q['anchor']}" if q.get("anchor") else ""))
     head = "About this passage of the manuscript" + (f" ({', '.join(where)})" if where else "")
     quoted = "\n".join("> " + l for l in q["text"].strip().splitlines())
     ask = q.get("question", "").strip() or "Explain this passage."
-    return f"{head}:\n\n{quoted}\n\n{ask}\n"
+    tex = ""
+    if q.get("source"):
+        tex = f"\nTeX source ({q['source']['file']}):\n```tex\n{tex_excerpt(q['source'])}\n```\n"
+    return f"{head}:\n\n{quoted}\n{tex}\n{ask}\n"
+
+
+def tex_excerpt(source: dict, limit: int = 40) -> str:
+    """The TeX lines of the located passage (at most `limit`)."""
+    try:
+        lines = (ROOT / source["file"]).read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    a, b = source["lines"]
+    return "\n".join(lines[a - 1:min(b, a + limit - 1)])
 
 
 def record_question(out: Path, payload: dict) -> dict:
@@ -388,6 +406,7 @@ def record_question(out: Path, payload: dict) -> dict:
         "section": str(payload.get("section", ""))[:200],
         "equation": str(payload.get("equation", ""))[:200],
         "page": str(payload.get("page", ""))[:200],
+        "anchor": str(payload.get("anchor", ""))[:200],
     }
     q["source"] = locate(q["text"])
     q["prompt"] = make_prompt(q)
@@ -396,6 +415,18 @@ def record_question(out: Path, payload: dict) -> dict:
         fcntl.flock(fh, fcntl.LOCK_EX)      # ask_inbox.py rewrites the file under the same lock
         fh.write(json.dumps(q) + "\n")
     return q
+
+
+def deliver(qid: str) -> dict:
+    """Queue question `qid` (and any earlier undelivered one) in OpenCode; never raises."""
+    try:
+        import ask_router
+        for r in ask_router.deliver_pending(ROOT):
+            if r["id"] == qid:
+                return r
+        return {"delivered": False, "error": "question not found in the inbox"}
+    except Exception as exc:  # noqa: BLE001 - the preview keeps serving; the question stays queued
+        return {"delivered": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 # ---------------------------------------------------------------- serving
@@ -450,8 +481,12 @@ def make_handler(builder: Builder, out: Path):
             except json.JSONDecodeError:
                 return self.send_error(400)
             q = record_question(out, payload)
-            print(f"[{q['time'][11:]}] question {q['id']} queued"
-                  + (f" ({q['source']['file']}:{q['source']['lines'][0]})" if q["source"] else ""), flush=True)
+            q["delivery"] = deliver(q["id"])
+            where = f" ({q['source']['file']}:{q['source']['lines'][0]})" if q["source"] else ""
+            d = q["delivery"]
+            print(f"[{q['time'][11:]}] question {q['id']}{where} "
+                  + (f"queued in OpenCode session {d['session']}" if d.get("delivered")
+                     else f"kept in the inbox: {d.get('error')}"), flush=True)
             return self.json(q)
 
         def file(self, f: Path):
@@ -561,9 +596,8 @@ def main() -> int:
     server.daemon_threads = True
     url = f"http://{args.host}:{port}/"
     (out / "url").write_text(url + "\n")
-    print(f"preview: {url}\n  VS Code: Command Palette -> \"Simple Browser: Show\" -> {url}\n"
-          f"  questions from the page: {out / 'questions.jsonl'} "
-          f"(python3 {os.path.relpath(Path(__file__).with_name('ask_inbox.py'), ROOT)} to read them)", flush=True)
+    print(f"preview: {url}\n  open it in any browser (remote: ssh -L {port}:127.0.0.1:{port} <host>)\n"
+          f"  questions go to the project's OpenCode session; queue: {out / 'questions.jsonl'}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

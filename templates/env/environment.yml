@@ -1,0 +1,10 @@
+# Python and the scientific stack for this repository (conda-forge via Miniforge).
+# Lock it for linux-64 and linux-aarch64 with:
+#   conda-lock lock -f environment.yml -p linux-64 -p linux-aarch64
+name: __PROJECT__
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy
+  - matplotlib

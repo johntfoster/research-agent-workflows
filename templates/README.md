@@ -15,3 +15,12 @@ It is provided for future authorized work, not executed by this migration.
 submodule. Companion-site build and Pages deployment are therefore present in
 every scaffolded repository by default; the owner still enables Pages for the
 repository with build type "GitHub Actions".
+
+`templates/devcontainer/` and `templates/env/` (v0.12.0) are installed by
+`tools/install_devcontainer.py` and by the bootstrapper: a Dockerfile built from
+the repository's own `environment.yml` (+ `conda-lock.yml`), `moose-stack.yml` and
+`scripts/setup-env.sh`, plus OpenCode 2.6.5 from `@opencode/cli-linux-<arch>` with a
+recorded sha512 (`install-opencode.sh`). The Dockerfile, `devcontainer.json`,
+`post-create.sh` and `install-opencode.sh` are template-managed (`--check` reports
+drift, `--force` refreshes them); `scripts/setup-env.sh`, `environment.yml` and
+`.devcontainer/post-create.local.sh` belong to the repository once created.
