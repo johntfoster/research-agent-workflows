@@ -2,8 +2,8 @@
 """Live preview of the HTML preprint: rebuild it whenever the PDF build changes.
 
 The preview follows the PDF that will be submitted. The watcher never typesets
-the manuscript on its own initiative; it waits for the PDF build (LaTeX Workshop
-on save, latexmk -pvc, or the editor's build command) to finish, then renders the
+the manuscript on its own initiative; it waits for the PDF build (latexmk -pvc for
+a person, or an agent's latexmk run) to finish, then renders the
 HTML from that build's aux, bbl and line breaks. With --build-pdf it runs
 latexmk itself when a source file is saved.
 
@@ -11,7 +11,7 @@ latexmk itself when a source file is saved.
     then, in VS Code: Command Palette -> "Simple Browser: Show" -> http://127.0.0.1:8765/
 
 When it rebuilds (see watch_loop): after a unit of work, not after every save.
-The PDF build is the end of a unit - LaTeX Workshop's build on save for a
+The PDF build is the end of a unit - latexmk -pvc's rebuild on save for a
 person, one PDF build after a batch of edits for an agent - and an agent can
 also call `watch.py --request`, or wrap a multi-file edit in `--hold` ...
 `--release`. Changes that keep arriving are settled (--settle), capped
@@ -256,7 +256,7 @@ class Builder:
 def watch_loop(builder: Builder, opts) -> None:
     """Decide when to rebuild: after a unit of work, not after every save.
 
-    A unit of work ends when the PDF build finishes (people: LaTeX Workshop on
+    A unit of work ends when the PDF build finishes (people: latexmk -pvc on
     save; agents: one PDF build after a batch of edits), or when an agent asks
     with `watch.py --request`. Saves alone rebuild only with --build-pdf, and
     then only after a quiet period. Rules, in order:

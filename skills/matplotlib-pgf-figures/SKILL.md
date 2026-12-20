@@ -104,7 +104,7 @@ artists. Do not wrap the figure in `\resizebox` or `\scalebox`. Change
    root. It lists every graphic the manuscript includes: `ok` for a conforming
    PGF figure, and `NOT PGF`, `STALE` or `FONTS` otherwise. Report every
    figure that remains nonconforming, with its reason.
-3. Build the PDF once with the latex-workshop-recompile skill. Inspect the
+3. Build the PDF once with the latex-build skill (latexmk). Inspect the
    rendered page: legends must not cover data, nothing may be clipped, and the
    labels must match the notation in the text.
 

@@ -34,7 +34,7 @@ repository opens (settings `preprintPreview.startPreview`, `openPreview`).
 
 If it fails, read the end of `watch.log`. The usual cause is a missing PDF:
 the preview follows the PDF build, so build the PDF once
-(latex-workshop-recompile skill) or pass `-- --build-pdf`. After edits, build
+(latex-build skill) or pass `-- --build-pdf`. After edits, build
 the PDF once per unit of work, or run `T/watch.py --request` for changes
 that need no PDF; see the Live HTML preview rules in `AGENTS.shared.md`.
 

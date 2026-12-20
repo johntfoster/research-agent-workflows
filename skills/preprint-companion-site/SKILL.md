@@ -117,7 +117,7 @@ the PDF build, so what is reviewed is what will be submitted: equation numbers
 come from that build's aux, and the line capture is checked against its PDF.
 It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
 
-- Rebuild trigger: a finished PDF build (LaTeX Workshop on save, or the agent's
+- Rebuild trigger: a finished PDF build (`latexmk -pvc` for people, or the agent's
   one build per unit of work), `watch.py --request`, or site-data changes.
   Source saves alone trigger nothing unless `--build-pdf` is given.
 - Rate rules: `--hold`/`--release` pause and resume (a hold expires after
@@ -146,7 +146,7 @@ It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
 ## Routine update (after manuscript or code changes)
 
 1. **PDF first.** Equation numbers and the bibliography come from the PDF
-   build (shared latex-workshop-recompile skill).
+   build (shared latex-build skill).
 2. **Render.** `T/render_manuscript.py`. It must report 0 TeX
    errors and 0 unresolved references, and as many equation blocks as
    numbered displays. Figures are rasterized (PNG with transparency, plus an

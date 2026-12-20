@@ -1,3 +1,21 @@
+# v0.11.0 — latexmk replaces LaTeX Workshop
+
+- **Breaking rename:** skill `latex-workshop-recompile` → `latex-build`. It builds
+  with `latexmk` from the repository's own `.latexmkrc` / declared build target
+  (`-interaction=nonstopmode -halt-on-error -file-line-error`), with no editor
+  extension. Removed: LaTeX Workshop recipes, `latex-workshop.refresh-viewer`,
+  VS Code preview-reload and inotify troubleshooting. Added: `latexmk -pvc` for
+  interactive rebuild-on-save, optional `chktex` and `texlab` (LaTeX language
+  server) diagnostics, `latexmk -C` for stale auxiliaries.
+- `matplotlib-pgf-figures`, `preprint-companion-site`, `preprint-preview` and
+  `watch.py` refer to `latex-build` / `latexmk -pvc` instead of LaTeX Workshop.
+- Consumers: before advancing the pin, replace `latex-workshop-recompile` with
+  `latex-build` in `agent-profile.json` routes (known: locally-conservative-fft-rkpm,
+  anisotropic-biot-tensor, four-phase-compressible-fracture). The name keeps the
+  `latex-*` prefix, so the `manuscript` profile still selects it.
+- Not in this release: the VS Code preview extension and the Ask router's VS Code
+  delivery (they move to OpenCode in the OpenCode-only release).
+
 # v0.10.1 — preprint renderer: generated tables, fallback inputs and PGF wrappers
 
 - `render_manuscript.py` replaces siunitx `S` columns by `r` columns for tex4ht,
