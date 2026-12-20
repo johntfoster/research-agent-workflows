@@ -124,6 +124,37 @@
     },
     "reproduction": {
       "type": "object"
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-project allowances for the shared content layout (LAYOUT.md); checked by tools/check_layout.py.",
+      "properties": {
+        "code": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^/]+$"
+          },
+          "description": "Top-level package directories used instead of, or beside, src/."
+        },
+        "allow": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Extra top-level entries, each mapped to its purpose."
+        },
+        "validation_allow": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Path or glob patterns under validation/ kept without a citation, each mapped to the reason."
+        }
+      }
     }
   },
   "additionalProperties": false

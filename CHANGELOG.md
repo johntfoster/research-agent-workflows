@@ -1,3 +1,31 @@
+# v0.13.0 — standard content layout and the environment CI workflow
+
+- **`LAYOUT.md`** defines the content of a paper repository's `main`: `paper/`
+  (manuscript only), `src/` or a declared package, `experiments/`, `validation/`
+  (only cited results, each with provenance), `tests/`, `site/`, `submission/`,
+  documented extras (`figures/`, `examples/`, `docs/` for user-facing docs,
+  `scripts/`, `tools/`, `provenance/`, `references/`, `data/`, `licenses/`), the
+  scaffold's infrastructure and standard root files. Reviews, tasks, working notes
+  and uncited runs leave `main` and stay in history.
+- **`tools/check_layout.py`**, also `agentctl layout [--check] [--json]`, reports
+  unknown top-level entries, tracked files under agent-only paths and validation
+  files that no provenance record, paper, site, test, Makefile or code path cites.
+  Standard library only.
+- **`layout` block in `research-project.yml`** (`code`, `allow`,
+  `validation_allow`, each exception with a reason), validated by the schema and
+  by `research_project.py check`.
+- **`.github/workflows/environment.yml`** ("Tested computational environment") is
+  template-managed by `install_devcontainer.py` and written by the bootstrapper.
+  It builds `.devcontainer` for linux/amd64 with `@devcontainers/cli@0.93.0`,
+  checks that the startup path leaves tracked files unchanged, and runs
+  `sync_agent_workflows.py --check`, `install_devcontainer.py --check`,
+  `agentctl check`, `agentctl layout --check` and an optional repository-owned
+  `scripts/ci-tests.sh` inside the container. Read-only permissions; nothing is
+  published. It replaces per-project container workflows copied between repos
+  (one pilot's copy named another paper's image and test script).
+- Consumers: advance the pin, run `install_devcontainer.py --force`, delete any
+  copied container workflow, then work through `agentctl layout --check`.
+
 # v0.12.1 — devcontainer: SSH server for command-line access
 
 - `templates/devcontainer/devcontainer.json` adds the

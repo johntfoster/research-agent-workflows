@@ -17,6 +17,11 @@ repository is the primary context and owns all scientific authority.
    extend the core but must use a distinct name; silent shadowing is rejected.
 7. Generated environments, caches, and run output belong under
    ignored runtime paths, normally `.agent-runtime/`.
+8. Keep `main` to the standard content layout in `.agent/shared/LAYOUT.md`:
+   reviews, task lists, working notes and runs the paper does not cite go to
+   `.agent-runtime/` or history, never to tracked paths. Check with
+   `tools/agentctl layout --check`; declare project exceptions with a reason in
+   `research-project.yml` `layout`.
 
 ## Collaboration checkpoints
 

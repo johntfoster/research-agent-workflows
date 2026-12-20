@@ -66,6 +66,10 @@ def validate(m, root=None):
     patterns = m['maintenance'].get('protected_paths')
     if not isinstance(patterns,list) or not patterns or not all(isinstance(x,str) for x in patterns):
         errors.append('maintenance.protected_paths must be nonempty strings')
+    if 'layout' in m:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from check_layout import validate_layout
+        errors.extend('layout: ' + e for e in validate_layout(m['layout']))
     for category in CATEGORIES:
         if not isinstance(m['verification'].get(category),str):
             errors.append(f'missing separate verification category: {category}')

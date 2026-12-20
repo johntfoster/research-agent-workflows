@@ -24,3 +24,9 @@ recorded sha512 (`install-opencode.sh`). The Dockerfile, `devcontainer.json`,
 `post-create.sh` and `install-opencode.sh` are template-managed (`--check` reports
 drift, `--force` refreshes them); `scripts/setup-env.sh`, `environment.yml` and
 `.devcontainer/post-create.local.sh` belong to the repository once created.
+
+`templates/workflows/environment.yml` (v0.13.0) is template-managed by
+`tools/install_devcontainer.py` as `.github/workflows/environment.yml`. It builds
+`.devcontainer` with the pinned devcontainer CLI and runs the shared checks, the
+layout check (`LAYOUT.md`) and an optional repository-owned `scripts/ci-tests.sh`
+inside the container. It has read-only permissions and publishes nothing.

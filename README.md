@@ -112,6 +112,25 @@ reports drift and any legacy bridges from releases before 0.12, and
 `CHANGELOG.md`). A local skill must not reuse a shared skill's name: OpenCode
 would register both, so sync and `agentctl check` reject it.
 
+## Standard content layout and environment CI (v0.13.0)
+
+[`LAYOUT.md`](LAYOUT.md) defines what a paper repository's `main` holds: `paper/`,
+the code (`src/` or a declared package), `experiments/`, `validation/` (only cited
+results, each with provenance), `tests/`, `site/`, `submission/`, a few documented
+extras, and the scaffold's infrastructure. Agent reviews, tasks, working notes and
+uncited runs stay in history. `tools/agentctl layout --check` (or
+`tools/check_layout.py`) reports unknown top-level entries, tracked agent-only
+files and uncited validation files; project exceptions go, with reasons, in the
+`layout` block of `research-project.yml`.
+
+`install_devcontainer.py` (and therefore the bootstrapper) also manages
+`.github/workflows/environment.yml`, "Tested computational environment": it builds
+`.devcontainer` for linux/amd64 with the pinned devcontainer CLI, verifies that the
+Codespaces startup path leaves tracked files unchanged, and runs
+`sync_agent_workflows.py --check`, `install_devcontainer.py --check`,
+`agentctl check`, `agentctl layout --check` and, if present, the project's own
+`scripts/ci-tests.sh` inside the container. It publishes no image.
+
 ## OpenCode in Codespaces and devcontainers (v0.12.0)
 
 `python3 .agent/shared/tools/install_devcontainer.py` writes a `.devcontainer/`

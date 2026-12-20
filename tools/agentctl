@@ -523,6 +523,14 @@ def cmd_check(args: argparse.Namespace, root: Path) -> int:
     return 1 if failures else 0
 
 
+def cmd_layout(args: argparse.Namespace, root: Path) -> int:
+    sys.path.insert(0, str(CORE_ROOT / "tools"))
+    import check_layout
+
+    argv = (["--check"] if args.check else []) + (["--json"] if args.json else [])
+    return check_layout.main(argv)
+
+
 def parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--manifest", default=DEFAULT_MANIFEST.as_posix())
@@ -556,6 +564,9 @@ def parser() -> argparse.ArgumentParser:
     check_parser = commands.add_parser("check", parents=[common], help="check configuration and profile dependencies")
     check_parser.add_argument("--json", action="store_true")
     check_parser.add_argument("--profile", help="also check one declared dependency profile")
+    layout_parser = commands.add_parser("layout", help="check the repository against the shared content layout (LAYOUT.md)")
+    layout_parser.add_argument("--check", action="store_true", help="exit 1 when anything is reported")
+    layout_parser.add_argument("--json", action="store_true")
     return main
 
 
@@ -574,6 +585,7 @@ def main() -> int:
             "provision": cmd_provision,
             "hooks": cmd_hooks,
             "check": cmd_check,
+            "layout": cmd_layout,
         }
         return handlers[args.command](args, root)
     except (AgentctlError, OSError) as exc:

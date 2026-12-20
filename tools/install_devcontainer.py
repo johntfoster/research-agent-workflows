@@ -5,9 +5,10 @@
     python3 .agent/shared/tools/install_devcontainer.py --check    # exit 1 if template files differ
     python3 .agent/shared/tools/install_devcontainer.py --force    # also replace changed template files
 
-Writes .devcontainer/{Dockerfile,devcontainer.json,post-create.sh,install-opencode.sh}
-and, only when missing, scripts/setup-env.sh and a minimal environment.yml. The
-container is built from those repository files; project-specific post-create steps
+Writes .devcontainer/{Dockerfile,devcontainer.json,post-create.sh,install-opencode.sh},
+the CI workflow .github/workflows/environment.yml (builds that container and runs the
+shared checks plus an optional scripts/ci-tests.sh inside it) and, only when
+missing, scripts/setup-env.sh and a minimal environment.yml. The container is built from those repository files; project-specific post-create steps
 go in .devcontainer/post-create.local.sh, which this tool never touches.
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ MANAGED = {
     '.devcontainer/devcontainer.json': 'devcontainer/devcontainer.json',
     '.devcontainer/post-create.sh': 'devcontainer/post-create.sh',
     '.devcontainer/install-opencode.sh': 'devcontainer/install-opencode.sh',
+    '.github/workflows/environment.yml': 'workflows/environment.yml',
 }
 SEEDED = {   # created once, then owned by the repository
     'scripts/setup-env.sh': 'env/setup-env.sh',
