@@ -1,3 +1,16 @@
+# v0.17.1 — Slurm jobs don't inherit an agent's egress proxy
+
+- `tools/slurm_run.py`: submissions drop `HTTP(S)_PROXY`, `ALL_PROXY`,
+  `NO_PROXY` and the proxy CA bundles (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+  `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`) along with `SBATCH_*`. An agent's
+  per-process egress proxy refuses connections from jobs ("proxy
+  authorization required", untrusted issuer), which broke every package
+  download in a Slurm job; the variables also carried proxy credentials into
+  the job environment.
+- `skills/slurm-compute`: jobs submitted by hand from an agent shell must do
+  the same (`sbatch --export=NONE,...` or `env -u ...`).
+- Tests: `test_job_environment_drops_agent_proxies_and_sbatch_overrides`.
+
 # v0.17.0 — Ctrl-click to the TeX source; explained review changes
 
 - Preview: Ctrl-click (Cmd-click) a word or displayed equation to open its TeX

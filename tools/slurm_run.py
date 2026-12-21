@@ -70,9 +70,24 @@ def cluster(repo, mode):
     return cfg
 
 
+# Variables a job must not inherit from the submitting agent: per-process egress
+# proxies (they refuse connections from jobs and carry credentials) and the CA
+# bundles that only make sense with them.
+PROXY_VARS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE",
+              "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"}
+
+
+def job_environment(environ=None):
+    """Submission environment for sbatch: no SBATCH_* overrides, no agent proxies."""
+    environ = os.environ if environ is None else environ
+    return {k: v for k, v in environ.items()
+            if not k.startswith("SBATCH_") and k.upper() not in PROXY_VARS}
+
+
 def run(*args, capture=False, sbatch=False):
-    # Inherited SBATCH_* options otherwise override script directives.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("SBATCH_")} if sbatch else None
+    # Inherited SBATCH_* options otherwise override script directives, and an
+    # agent's egress-proxy variables would break network access inside the job.
+    env = job_environment() if sbatch else None
     return subprocess.run(args, check=True, text=True, env=env,
                           stdout=subprocess.PIPE if capture else None).stdout
 

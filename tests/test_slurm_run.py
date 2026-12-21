@@ -139,3 +139,11 @@ def test_config_precedence_and_schema(checkout, tmp_path, monkeypatch):
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(invalid, schema["properties"]["compute"])
     assert slurm.validate_compute(invalid)
+
+
+def test_job_environment_drops_agent_proxies_and_sbatch_overrides():
+    env = slurm.job_environment({
+        "PATH": "/usr/bin", "HOME": "/h", "HTTPS_PROXY": "http://u:p@127.0.0.1:1",
+        "http_proxy": "http://127.0.0.1:1", "SSL_CERT_FILE": "/x/trust.pem",
+        "CURL_CA_BUNDLE": "/x/trust.pem", "SBATCH_PARTITION": "other"})
+    assert env == {"PATH": "/usr/bin", "HOME": "/h"}
