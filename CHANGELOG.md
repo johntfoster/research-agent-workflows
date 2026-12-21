@@ -1,3 +1,11 @@
+# v0.13.1 — conformance on pull requests
+
+- `research-conformance.yml` and `core-ci.yml` check out the pull request's head
+  commit instead of GitHub's synthetic merge commit. The process-log check read
+  `git log -1`, which on a pull request is "Merge … into …", so every pull
+  request failed conformance (first seen on locally-conservative-fft-rkpm#1).
+  Pushes are unchanged.
+
 # v0.13.0 — standard content layout and the environment CI workflow
 
 - **`LAYOUT.md`** defines the content of a paper repository's `main`: `paper/`
