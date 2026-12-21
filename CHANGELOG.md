@@ -1,3 +1,20 @@
+# v0.18.0 — Optional shared environment store; standing paper licenses
+
+- `templates/env/setup-env.sh`: installs from `conda-lock.yml` when present
+  (locked, per platform). Setting `RESEARCH_ENV_STORE` opts in to immutable
+  shared prefixes keyed by the lock and toolchain; a checkout reuses a matching
+  prefix instead of rebuilding, and a miss on the research host builds through
+  Slurm. Without the variable (Codespaces, CI, collaborators) nothing changes:
+  the environment is built per checkout. `RESEARCH_MOOSE_PREFIX` and
+  `RESEARCH_ENV_COMPILER` select a native MOOSE stack. Gates: a clean Codespace
+  builds without the store, and a second checkout reuses the stored prefix.
+- `licensing-policy.json` + `tools/bootstrap_project.py`: new paper scaffolds
+  get the standing licenses (code Apache-2.0, manuscripts CC-BY-4.0, third-party
+  terms preserved) with `LICENSE`, `licenses/CC-BY-4.0.txt` and `LICENSES.md`.
+  Existing repositories are not modified.
+- Tests: `test_env_store_template.py`, licensing checks in
+  `test_research_project.py`.
+
 # v0.17.1 — Slurm jobs don't inherit an agent's egress proxy
 
 - `tools/slurm_run.py`: submissions drop `HTTP(S)_PROXY`, `ALL_PROXY`,
