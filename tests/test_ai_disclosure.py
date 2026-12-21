@@ -69,6 +69,12 @@ class LedgerAdapters(unittest.TestCase):
         self.assertEqual(sl.commit_fields(report).splitlines()[0], 'AI model(s): gpt-6-astra')
         self.assertEqual(self.run_index('codex', root, roots=[self.repo])['sessions'], [])
 
+    def test_commit_fields_lists_each_model_once(self):
+        report = {'sessions': [
+            {'tool': 'openclaw', 'session': '12864db1', 'models': ['anthropic/claude-opus-5-5']},
+            {'tool': 'claude-code', 'session': '0e246cb9', 'models': ['claude-opus-5-5', 'codex-auto-review']}]}
+        self.assertEqual(sl.commit_fields(report).splitlines()[0], 'AI model(s): claude-opus-5-5')
+
     def test_opencode_database_and_legacy_storage(self):
         root = self.base / 'opencode'; root.mkdir()
         db = sqlite3.connect(root / 'opencode.db')

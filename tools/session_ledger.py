@@ -297,7 +297,10 @@ HARNESS_NAMES = {'claude-code': 'Claude Code', 'codex': 'Codex', 'opencode': 'Op
 
 def commit_fields(report, host=None):
     """`AI model(s):` and `AI session(s):` lines for the process-log message."""
-    models = sorted({m for s in report['sessions'] for m in s['models'] if m and m not in INTERNAL_MODELS})
+    # The same model is recorded as 'anthropic/claude-opus-5-5' by some harnesses and as
+    # 'claude-opus-5-5' by others; list each model once, without the provider prefix.
+    models = sorted({m.split('/', 1)[-1] for s in report['sessions'] for m in s['models']
+                     if m and m not in INTERNAL_MODELS and m.split('/', 1)[-1] not in INTERNAL_MODELS})
     where = f'@{host}' if host else ''
     sessions = [f"{HARNESS_NAMES.get(s['tool'], s['tool'])} {s['session']}{where}" for s in report['sessions']]
     return (f"AI model(s): {', '.join(models) if models else '(ledger found none; fill in by hand)'}\n"
