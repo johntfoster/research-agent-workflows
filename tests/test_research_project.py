@@ -69,6 +69,15 @@ class ResearchTests(unittest.TestCase):
   dest=Path(self.tmp.name)/'new'
   bootstrap_project.create(dest,'new','https://github.com/example/new',self.pin,'New')
   self.assertFalse(list(dest.rglob('*.tex')))
+  policy=json.loads((CORE/'licensing-policy.json').read_text())
+  self.assertEqual((policy['code'],policy['manuscript']),('Apache-2.0','CC-BY-4.0'))
+  manifest=json.loads((dest/'research-project.yml').read_text())
+  self.assertEqual(manifest['publication']['license'],{'status':'standing-default','path':'LICENSES.md'})
+  for path in ('LICENSE','licenses/CC-BY-4.0.txt'):
+   self.assertEqual((dest/path).read_bytes(),(CORE/path).read_bytes())
+  notice=(dest/'LICENSES.md').read_text()
+  for label in ('Apache-2.0','CC-BY-4.0','Third-party'):
+   self.assertIn(label,notice)
   self.assertEqual(rp.git(dest,'ls-files','--stage','.agent/shared').stdout.split()[1],self.pin)
   with self.assertRaises(ValueError):bootstrap_project.create(dest,'new','https://github.com/example/new',self.pin,'New')
 
