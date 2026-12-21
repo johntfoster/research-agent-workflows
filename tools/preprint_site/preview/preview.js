@@ -4,7 +4,8 @@
 (() => {
   "use strict";
   const KEY = "preview-scroll:" + location.pathname;
-  let version = null;
+  const MARKED = location.pathname === "/marked" || location.pathname.startsWith("/marked/");
+  let version = null, markedVersion = null;
 
   // ---- status badge and reload
   const badge = document.createElement("div");
@@ -22,6 +23,7 @@
   badge.addEventListener("click", () => badge.classList.toggle("open"));
 
   function restore() {
+    if (jumpToSaved()) return;
     const y = sessionStorage.getItem(KEY);
     if (y !== null) window.scrollTo(0, +y);
   }
@@ -35,6 +37,18 @@
     const es = new EventSource("/__events");
     es.onmessage = (ev) => {
       const state = JSON.parse(ev.data);
+      const mv = state.marked && state.marked.status === "updated" ? state.marked.version : null;
+      if (MARKED) {
+        if (markedVersion === null) markedVersion = mv;
+        else if (mv !== null && mv !== markedVersion) {
+          sessionStorage.setItem(KEY, String(window.scrollY));
+          location.reload();
+          return;
+        }
+        show(state);
+        review(state);
+        return;
+      }
       if (version === null) version = state.version;
       else if (state.version !== version) {
         sessionStorage.setItem(KEY, String(window.scrollY));
@@ -42,6 +56,7 @@
         return;
       }
       show(state);
+      review(state);
     };
     es.onerror = () => { badge.className = "s-error"; badge.textContent = "preview server stopped"; };
   }
@@ -88,6 +103,8 @@
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode(n) {
         if (!range.intersectsNode(n)) return NodeFilter.FILTER_REJECT;
+        // Deleted text of the marked view is not in the current sources: leave it out.
+        if (n.nodeType === 1 && n.matches(".diffdel, .diffdel-block, mjx-container.diffdel")) return NodeFilter.FILTER_REJECT;
         if (n.nodeType === 1 && (n.classList.contains("hy") || n.matches(".marginnote, .sidenote, .note"))) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       },
@@ -157,7 +174,7 @@
     if (!sel) return;
     const range = sel.getRangeAt(0);
     const ctx = context(range);
-    pending = { text: selectionText(range), section: ctx.section, equation: ctx.equation, page: location.pathname, anchor: ctx.anchor };
+    pending = { text: selectionText(range), section: ctx.section, equation: ctx.equation, page: location.pathname, anchor: ctx.anchor, view: MARKED ? "marked" : "clean" };
     quote.textContent = pending.text;
     where.textContent = [ctx.section && "Section: " + ctx.section, ctx.equation && "After equation " + ctx.equation].filter(Boolean).join(" · ");
     note.textContent = "";
@@ -271,4 +288,248 @@
     ev.preventDefault();
     openPanel();
   });
+  // ---- Clean | Marked: the review copy with the changes since a baseline (latexdiff)
+  const bar = document.createElement("div");
+  bar.id = "preview-review";
+  bar.hidden = true;
+  bar.innerHTML = `<span class="pr-toggle"><button type="button" data-view="clean">Clean</button><button type="button" data-view="marked">Marked</button></span>
+    <span class="pr-nav" hidden><button type="button" class="pr-prev" title="Previous change (p)">◀</button><span class="pr-count"></span><button type="button" class="pr-next" title="Next change (n)">▶</button></span>
+    <label class="pr-unexp" hidden title="Step through and highlight only changes no review point explains"><input type="checkbox"> only unexplained</label>
+    <a class="pr-pdf" hidden href="/__marked.pdf" target="_blank" title="Marked copy as PDF">PDF</a>
+    <span class="pr-info"></span>`;
+  document.body.appendChild(bar);
+  bar.querySelector(`[data-view="${MARKED ? "marked" : "clean"}"]`).classList.add("on");
+  const info = bar.querySelector(".pr-info");
+
+  function review(state) {
+    if (!state.baseline && !MARKED) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const m = state.marked || {};
+    const parts = [`vs ${state.baseline || m.baseline || "?"}`];
+    if (m.status === "building") parts.push("marked view rebuilding…");
+    else if (m.status === "error") parts.push("marked build failed (last good view kept)");
+    if (m.built) parts.push("marked built " + m.built.slice(11, 16));
+    if (m.method && !/whole/.test(m.method)) parts.push(m.method);
+    info.textContent = parts.join(" · ");
+    info.title = m.message || (m.fallbacks || []).join("\n");
+    bar.querySelector(".pr-pdf").hidden = !(MARKED && m.pdf);
+  }
+
+  // Scroll anchor: the label nearest above the top third of the window, and its offset.
+  function anchorHere() {
+    const line = window.innerHeight / 3;
+    let best = null;
+    for (const el of article.querySelectorAll("h2[id], h3[id], h4[id], .eqblock[id], .lbl[id], [id^='sec:'], [id^='x1-']")) {
+      const top = el.getBoundingClientRect().top;
+      if (top <= line) best = { id: el.id, offset: top };
+      else break;
+    }
+    return best;
+  }
+  function jumpToSaved() {
+    const raw = sessionStorage.getItem("preview-jump");
+    if (!raw) return false;
+    const j = JSON.parse(raw);
+    if (j.path !== location.pathname) return false;
+    const el = j.id && document.getElementById(j.id);
+    if (!el) { if (j.ratio != null) window.scrollTo(0, j.ratio * document.documentElement.scrollHeight); return true; }
+    window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - (j.offset || 0));
+    return true;
+  }
+  window.addEventListener("load", () => setTimeout(() => sessionStorage.removeItem("preview-jump"), 4000));
+  bar.querySelector(".pr-toggle").addEventListener("click", (ev) => {
+    const view = ev.target.dataset && ev.target.dataset.view;
+    if (!view || (view === "marked") === MARKED) return;
+    const rest = MARKED ? location.pathname.replace(/^\/marked/, "") || "/" : location.pathname;
+    const path = view === "marked" ? "/marked" + rest : rest;
+    const a = anchorHere();
+    sessionStorage.setItem("preview-jump", JSON.stringify({ path, id: a && a.id, offset: a && a.offset,
+      ratio: window.scrollY / document.documentElement.scrollHeight }));
+    location.href = path;
+  });
+
+  // Colour whole changed blocks between latexdiff's begin/end markers (math included),
+  // then group adjacent deletions and additions into changes for navigation.
+  const changes = [], groups = [];
+  let notes = null, onlyUnexplained = false;
+  function markBlocks() {
+    const marks = [...article.querySelectorAll("span.difmark")];
+    const open = {};
+    for (const mk of marks) {
+      const [kind, edge] = mk.dataset.dif.split("-");
+      if (edge === "begin") { open[kind] = mk; continue; }
+      const start = open[kind];
+      open[kind] = null;
+      if (!start) continue;
+      const range = document.createRange();
+      range.setStartAfter(start); range.setEndBefore(mk);
+      const cls = kind === "add" ? "diffadd" : "diffdel";
+      const hunk = mk.dataset.hunk;
+      const walker = document.createTreeWalker(article, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode(n) { return range.intersectsNode(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; } });
+      const texts = [];
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.nodeType === 1) {
+          if (n.tagName === "MJX-CONTAINER") {
+            n.classList.add(cls);
+            if (hunk) n.dataset.hunk = hunk;
+            if (n.closest(".eqblock")) n.closest(".eqblock").classList.add(cls + "-block");
+            let last = n; while (last.lastChild) last = last.lastChild;
+            walker.currentNode = last;
+          } else if (n.matches("img, table, figure")) n.classList.add(cls + "-block");
+          continue;
+        }
+        if (!n.nodeValue.trim() || n.parentNode.closest(".diffadd, .diffdel, mjx-container")) continue;
+        texts.push(n);
+      }
+      for (const sp of article.querySelectorAll("span.diffadd, span.diffdel")) {
+        if (!sp.dataset.hunk && hunk && range.intersectsNode(sp)) sp.dataset.hunk = hunk;
+      }
+      for (const t of texts) {
+        const w = document.createElement("span");
+        w.className = cls;
+        if (hunk) w.dataset.hunk = hunk;
+        t.parentNode.insertBefore(w, t); w.appendChild(t);
+      }
+    }
+    // Changes: a begin marker starts a new change unless only white space separates it
+    // from the end of the previous one (a replacement: deletion then addition).
+    let prevEnd = null;
+    for (const mk of marks) {
+      const edge = mk.dataset.dif.split("-")[1];
+      if (edge === "end") { prevEnd = mk; continue; }
+      let joined = false;
+      if (prevEnd && changes.length) {
+        const r = document.createRange();
+        r.setStartAfter(prevEnd); r.setEndBefore(mk);
+        joined = !r.toString().trim() && r.cloneContents().querySelectorAll("p, div, h3, h4, mjx-container").length === 0;
+      }
+      if (!joined) { changes.push(mk); groups.push([]); }
+      if (mk.dataset.hunk && groups.length) groups[groups.length - 1].push(mk.dataset.hunk);
+    }
+    const nav = bar.querySelector(".pr-nav");
+    nav.hidden = false;
+    count();
+  }
+  let current = -1;
+  const explained = (h) => !notes || !notes.hunks || (notes.hunks[h] && notes.hunks[h].explained);
+  const groupUnexplained = (i) => notes && notes.hunks && groups[i].some((h) => !explained(h));
+  function eligible(i) { return !onlyUnexplained || groupUnexplained(i); }
+  function count() {
+    const n = changes.filter((_, i) => eligible(i)).length;
+    const pos = current >= 0 ? changes.slice(0, current + 1).filter((_, i) => eligible(i)).length + " / " : "";
+    const un = notes && notes.hunks ? groups.filter((_, i) => groupUnexplained(i)).length : null;
+    bar.querySelector(".pr-count").textContent = (changes.length ? `${pos}${n} ${onlyUnexplained ? "unexplained" : "changes"}` : "no changes")
+      + (un !== null && !onlyUnexplained ? ` (${un} unexplained)` : "");
+  }
+  function target(mk) {
+    let el = mk.nextElementSibling && mk.nextElementSibling.matches(".diffadd, .diffdel") ? mk.nextElementSibling : mk.parentElement;
+    return el.closest(".eqblock") || el;
+  }
+  function go(step) {
+    if (!changes.length) return;
+    if (current < 0) {            // from the window: the first change below (or above) its middle
+      const mid = window.innerHeight / 2;
+      const idx = changes.findIndex((mk) => target(mk).getBoundingClientRect().top > mid - (step > 0 ? 0 : -1));
+      current = step > 0 ? (idx < 0 ? 0 : idx) : (idx <= 0 ? changes.length - 1 : idx - 1);
+    } else current = (current + step + changes.length) % changes.length;
+    for (let k = 0; k < changes.length && !eligible(current); k++) current = (current + step + changes.length) % changes.length;
+    if (!eligible(current)) return;
+    const el = target(changes[current]);
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("diff-flash"); void el.offsetWidth; el.classList.add("diff-flash");
+    count();
+  }
+  bar.querySelector(".pr-next").addEventListener("click", () => go(1));
+  bar.querySelector(".pr-prev").addEventListener("click", () => go(-1));
+  document.addEventListener("keydown", (ev) => {
+    if (!MARKED || ev.ctrlKey || ev.metaKey || ev.altKey || !panel.hidden) return;
+    if (ev.target.closest && ev.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (ev.key === "n" || ev.key === "]") { ev.preventDefault(); go(1); }
+    else if (ev.key === "p" || ev.key === "[") { ev.preventDefault(); go(-1); }
+  });
+  // ---- Hover explanations (private sidecar, served by the local preview only)
+  const pop = document.createElement("div");
+  pop.id = "preview-why";
+  pop.hidden = true;
+  document.body.appendChild(pop);
+  let popTimer = null, popFor = null;
+  function explain(h) {
+    const rec = notes && notes.hunks && notes.hunks[h];
+    pop.replaceChildren();
+    if (!rec) return false;
+    if (!rec.explained) {
+      const d = document.createElement("div");
+      d.className = "pw-none";
+      d.textContent = "Unexplained change: no review point or note covers it" + (rec.context.length ? ` (near ${rec.context[0]})` : "") + ".";
+      pop.appendChild(d);
+    }
+    for (const id of rec.points) {
+      const p = notes.points[id] || { id };
+      const d = document.createElement("div");
+      d.className = "pw-point";
+      const head = document.createElement("b");
+      head.textContent = [p.reviewer, p.point != null ? "point " + p.point : "", `(${p.id})`].filter(Boolean).join(", ");
+      d.appendChild(head);
+      const q = (p.request || "").length > 220 ? p.request.slice(0, 220) + "…" : (p.request || "");
+      if (q) d.append(": “" + q + "”");
+      if (p.response) { const r = document.createElement("div"); r.className = "pw-resp"; r.textContent = "→ " + (p.response.length > 320 ? p.response.slice(0, 320) + "…" : p.response); d.appendChild(r); }
+      const href = p.link || (notes.letter ? "/__review/letter" + (p.anchor ? "#" + p.anchor : "") : "");
+      if (href) { const a = document.createElement("a"); a.href = href; a.target = "_blank"; a.textContent = "response letter"; d.append(" "); d.appendChild(a); }
+      pop.appendChild(d);
+    }
+    if (rec.note) { const d = document.createElement("div"); d.className = "pw-note"; d.textContent = rec.note; pop.appendChild(d); }
+    const by = document.createElement("div"); by.className = "pw-by"; by.textContent = "matched by " + rec.by; pop.appendChild(by);
+    return true;
+  }
+  function showWhy(el, x, y) {
+    const h = el.dataset.hunk;
+    if (h === popFor && !pop.hidden) return;
+    if (!explain(h)) return;
+    popFor = h;
+    pop.hidden = false;
+    const w = Math.min(420, window.innerWidth - 16);
+    pop.style.left = `${Math.max(8, Math.min(x - 20, window.innerWidth - w - 8)) + window.scrollX}px`;
+    pop.style.top = `${y + 18 + window.scrollY}px`;
+  }
+  function hideWhy() { pop.hidden = true; popFor = null; }
+  if (MARKED) {
+    document.addEventListener("mouseover", (ev) => {
+      const el = ev.target.closest && ev.target.closest("article [data-hunk]");
+      clearTimeout(popTimer);
+      if (ev.buttons) return;                       // selecting: no popups in the way of Ask
+      if (!el) { if (!pop.contains(ev.target)) popTimer = setTimeout(hideWhy, 300); return; }
+      popTimer = setTimeout(() => showWhy(el, ev.clientX, ev.clientY), 250);
+    });
+    document.addEventListener("click", (ev) => {     // tap on touch screens
+      const el = ev.target.closest && ev.target.closest("article [data-hunk]");
+      const sel = window.getSelection();
+      if (el && (!sel || sel.isCollapsed)) showWhy(el, ev.clientX, ev.clientY);
+      else if (!pop.contains(ev.target)) hideWhy();
+    });
+    document.addEventListener("mousedown", (ev) => { if (!pop.contains(ev.target)) hideWhy(); });
+  }
+  const unexpBox = bar.querySelector(".pr-unexp input");
+  unexpBox.addEventListener("change", () => {
+    onlyUnexplained = unexpBox.checked;
+    document.documentElement.classList.toggle("preview-only-unexplained", onlyUnexplained);
+    current = -1;
+    count();
+  });
+  async function loadNotes() {
+    try { notes = await (await fetch("/__review/annotations.json")).json(); } catch (e) { notes = null; }
+    if (!notes || !notes.hunks) { notes = null; return; }
+    for (const el of article.querySelectorAll("[data-hunk]")) {
+      const rec = notes.hunks[el.dataset.hunk];
+      if (rec && !rec.explained && !el.classList.contains("difmark")) el.classList.add("unexplained");
+    }
+    bar.querySelector(".pr-unexp").hidden = false;
+    count();
+  }
+  if (MARKED) {
+    document.documentElement.classList.add("preview-marked");
+    const ready = () => (window.MathJax && MathJax.startup && MathJax.startup.promise) ? MathJax.startup.promise : Promise.resolve();
+    window.addEventListener("load", () => ready().then(() => { markBlocks(); restore(); return loadNotes(); }));
+  }
+  window.__previewReview = { changes, go, anchorHere };
 })();

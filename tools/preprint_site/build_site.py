@@ -203,14 +203,27 @@ MANUSCRIPT_BODY = """<div class="page">
 <iframe title="Inspector content"></iframe></aside>"""
 
 
+REVIEW_ONLY = ("diff.pdf", "annotations.json", "review.json")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--output", default=str(ROOT / CONFIG["output"]))
+    ap.add_argument("--local-review", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--manuscript", default=str(SITE / "manuscript"),
                     help="rendered manuscript directory (default site/manuscript)")
     args = ap.parse_args()
     out = Path(args.output)
     manuscript = Path(args.manuscript)
+    # The public site shows only the clean manuscript: review material (the marked copy,
+    # its PDF, change explanations) exists only in the local preview (watch.py --local-review).
+    if not args.local_review:
+        leaks = [n for n in REVIEW_ONLY if (manuscript / n).exists()]
+        meta_text = (manuscript / "meta.json").read_text() if (manuscript / "meta.json").exists() else ""
+        body_text = (manuscript / "body.html").read_text() if (manuscript / "body.html").exists() else ""
+        if leaks or '"review"' in meta_text or 'class="difmark"' in body_text or 'class="diffadd"' in body_text:
+            sys.exit(f"build_site: {manuscript} is a marked review copy; the public site is built "
+                     "from the clean manuscript only")
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -224,7 +237,8 @@ def main() -> int:
     shutil.copytree(STATIC, out / "static")
     if (SITE / "static").is_dir():   # paper-specific overlay (extra CSS, assets)
         shutil.copytree(SITE / "static", out / "static", dirs_exist_ok=True)
-    shutil.copytree(manuscript, out / "manuscript")
+    shutil.copytree(manuscript, out / "manuscript",
+                    ignore=None if args.local_review else shutil.ignore_patterns(*REVIEW_ONLY))
     (out / "data").mkdir()
     (out / ".nojekyll").write_text("")
 

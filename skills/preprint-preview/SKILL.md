@@ -1,6 +1,6 @@
 ---
 name: preprint-preview
-description: Start, check, open (including in the OpenCode desktop app's browser) or stop a paper's live HTML preview (watch.py), and check delivery of the questions asked in it (select text -> Ask), which the preview server queues in the project's live OpenCode session. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, or when a preview question did not arrive.
+description: Start, check, open (including in the OpenCode desktop app's browser) or stop a paper's live HTML preview (watch.py), and check delivery of the questions asked in it (select text -> Ask), which the preview server queues in the project's live OpenCode session. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, or when a preview question did not arrive, or to review a revision with the changes since a baseline marked up (Clean | Marked toggle, latexdiff).
 ---
 
 # Preprint preview
@@ -73,6 +73,83 @@ the preview follows the PDF build, so build the PDF once
 (latex-build skill) or pass `-- --build-pdf`. After edits, build
 the PDF once per unit of work, or run `T/watch.py --request` for changes
 that need no PDF; see the Live HTML preview rules in `AGENTS.shared.md`.
+
+## Clean and marked views (reviewing a revision)
+
+With a diff baseline the preview also shows a **Marked** copy: the current
+manuscript with the changes since that Git commit or tag marked up (added
+text blue and underlined, deleted text red and struck through; changed
+formulas shown whole, the deleted version in red above the current one).
+The baseline is `review.baseline` in `research-project.yml`, e.g.
+`"review": {"baseline": "v1.0-submitted"}`, or `-- --baseline <ref>` for
+one run (`--baseline ''` turns it off). Without a baseline the preview is
+unchanged.
+
+- A **Clean | Marked** switch in the lower right flips the view and keeps
+  the position (anchored to the nearest section or equation label).
+- In Marked: ◀ ▶ (or `p` / `n`) step through the changes; the bar shows the
+  change count, the baseline and when the marked copy was built. **PDF**
+  downloads the marked copy typeset by latexdiff (`/__marked.pdf`).
+- The marked copy is rebuilt after each clean rebuild and may lag behind it
+  (seconds to a minute); the last good one stays up if a build fails.
+- Ask works in both views and always points at the clean source file and
+  lines; deleted text in the selection is left out.
+
+**Local preview only (hard rule).** The marked view, the toggle, change
+navigation and explanations exist only in the preview server. The public
+site (`build_site.py`, Pages) shows only the clean manuscript and the
+reproducibility links: it never reads the review settings, refuses a marked
+render, and never copies `diff.pdf` or explanation data. Reviewer reports
+are confidential peer review: never put them in any committed file or built
+site output.
+
+### Hover explanations
+
+Hovering over (or tapping) a change in Marked shows why it was made: the
+review point(s) it answers ("Reviewer A, point 3: <request> → <response>")
+with a link into the response letter. Changes nothing explains get a dotted
+orange "unexplained" style; **only unexplained** steps through and
+highlights just those, which is a useful review check in itself.
+
+The explanations come from a **private sidecar** under `.agent-runtime/`
+(never committed or published), set by `review.annotations` in
+`research-project.yml` (it must start with `.agent-runtime/`) or
+`-- --annotations <path>`. Format (JSON, `preview-review-annotations/1`):
+
+```json
+{"schema": "preview-review-annotations/1",
+ "response_letter": ".agent-runtime/<revision>/response.pdf",
+ "points": [{"id": "A3", "reviewer": "Reviewer A", "point": 3,
+             "request": "short request", "response": "why the change answers it",
+             "labels": ["sec:x", "eq:y"], "anchor": "page=4"}],
+ "entries": [{"text": "a snippet of the changed text", "points": ["A3"],
+              "note": "why this sentence changed"},
+             {"label": "eq:y", "points": ["B1"]}]}
+```
+
+A change is explained by the first entry whose `text` occurs in it or whose
+`label` encloses it; otherwise by the points whose `labels` contain its
+nearest enclosing equation, else subsection, else section. `link` on a
+point overrides the letter link; the letter is served only from
+`.agent-runtime/`. Draft a first sidecar from a response matrix (points
+with `id`, `concern`, `response`, `labels`):
+
+```
+T/review_diff.py --draft-from <matrix.json> --annotations .agent-runtime/<revision>/annotations.json [--letter <pdf>]
+```
+
+then refine it with `entries`. Popups never interfere with Ask: selecting
+text inside a change still asks about the clean source lines.
+
+How it is built (`T/review_diff.py --baseline <ref> --output DIR`, which
+the watcher runs under `.agent-runtime/preview/marked/`): both versions are
+flattened (the baseline read with `git show`, never checked out), diffed with
+`latexdiff -t CFONT --math-markup=whole --disable-citation-markup
+--exclude-safecmd=label`, and rendered through the same tex4ht pipeline from
+a shadow root of symlinks. If latexdiff or the render fails, coarser tiers
+follow (math markup coarse, off, then whole paragraphs), so a page is
+always produced; the bar's tooltip names the tier used. Nothing in the
+paper is written.
 
 ## Questions from the preview
 

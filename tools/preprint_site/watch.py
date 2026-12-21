@@ -31,6 +31,11 @@ passage, its TeX source lines and the page/anchor go to
 queues them in the project's live OpenCode session (ask_router.py). A question
 that cannot be delivered stays queued and the page copies the prompt instead.
 
+With a diff baseline (--baseline <ref>, or research-project.yml review.baseline)
+the server also serves a marked copy under /marked/ (review_diff.py: latexdiff
+through the same tex4ht pipeline), rebuilt after each clean rebuild; the page
+switches between Clean and Marked and steps through the changes.
+
 Everything is written under .agent-runtime/preview/ (or --dir); site/manuscript,
 the published render, is never touched. Standard library only.
 """
@@ -64,6 +69,35 @@ INJECT = ('<link rel="stylesheet" href="/__preview/preview.css">'
 
 def default_dir() -> Path:
     return ROOT / ".agent-runtime" / "preview"
+
+
+def review_config() -> dict:
+    """research-project.yml review: {baseline, annotations}. Read by the local preview only;
+    the public site build (build_site.py) never reads it."""
+    try:
+        manifest = json.loads((ROOT / "research-project.yml").read_text())   # JSON subset of YAML
+    except (OSError, ValueError):
+        return {}
+    review = manifest.get("review") if isinstance(manifest, dict) else None
+    return review if isinstance(review, dict) else {}
+
+
+def review_baseline(cli: str | None) -> str:
+    """The marked view's baseline: --baseline, else research-project.yml review.baseline, else ''."""
+    if cli is not None:
+        return cli.strip()
+    base = review_config().get("baseline")
+    return base.strip() if isinstance(base, str) else ""
+
+
+def review_annotations(cli: str | None) -> Path | None:
+    """The private explanation sidecar: --annotations, else review.annotations (under .agent-runtime/)."""
+    if cli:
+        return Path(cli).resolve()
+    rel = review_config().get("annotations")
+    if not isinstance(rel, str) or not rel.startswith(".agent-runtime/") or ".." in Path(rel).parts:
+        return None
+    return ROOT / rel
 
 
 # ---------------------------------------------------------------- watching
@@ -174,6 +208,76 @@ class Builder:
         key = out / "render-key"
         self.render_key = key.read_text().strip() if key.exists() and (out / "manuscript" / "body.html").exists() else ""
         self.nice = ["nice", "-n", "10"] if shutil.which("nice") else []
+        self.baseline = ""
+        self.annotations: Path | None = None
+        self.marked_lock = threading.Lock()
+        self.marked_wanted = threading.Event()
+        self.marked_key = ""
+        self.state["marked"] = None
+        self.marked_version = 0
+
+    def letter(self) -> Path | None:
+        """The response letter named in the sidecar, if it is a file under .agent-runtime/."""
+        try:
+            rel = json.loads(self.annotations.read_text()).get("response_letter") if self.annotations else ""
+        except (OSError, ValueError):
+            return None
+        if not isinstance(rel, str) or not rel:
+            return None
+        f = (ROOT / rel).resolve()
+        private = (ROOT / ".agent-runtime").resolve()
+        return f if f.is_file() and f.is_relative_to(private) else None
+
+    # ---- the marked (latexdiff) view: rebuilt after the clean one, may lag behind it
+    def marked_state(self, **kw) -> None:
+        with self.cond:
+            m = dict(self.state.get("marked") or {})
+            m.update(kw)
+            self.state = {**self.state, "marked": m}
+            self.cond.notify_all()
+
+    def marked_loop(self) -> None:
+        while True:
+            self.marked_wanted.wait()
+            self.marked_wanted.clear()
+            self.rebuild_marked()
+
+    def rebuild_marked(self) -> None:
+        with self.marked_lock:
+            mdir = self.out / "marked"
+            side = b""
+            if self.annotations and self.annotations.is_file():
+                side = self.annotations.read_bytes()
+            key = hashlib.sha256((self.baseline + self.render_key + render_inputs_key(
+                self.build_dir, self.main)).encode() + side).hexdigest()
+            if key == self.marked_key and (self.out / "marked-site").exists():
+                return
+            self.marked_state(status="building", baseline=self.baseline)
+            try:
+                extra = ["--annotations", str(self.annotations)] if self.annotations and \
+                    self.annotations.is_file() else []
+                res = self.run([sys.executable, str(TOOLS / "review_diff.py"), "--baseline", self.baseline,
+                                "--output", str(mdir), "--pdf", *extra], "marked copy")
+                new = self.out / "marked-site.new"
+                shutil.rmtree(new, ignore_errors=True)
+                self.run([sys.executable, str(TOOLS / "build_site.py"), "--manuscript",
+                          str(mdir / "manuscript"), "--output", str(new), "--local-review"],
+                         "marked site build")
+                live, old = self.out / "marked-site", self.out / "marked-site.old"
+                shutil.rmtree(old, ignore_errors=True)
+                if live.exists():
+                    live.rename(old)
+                new.rename(live)
+                shutil.rmtree(old, ignore_errors=True)
+                info = json.loads((mdir / "review.json").read_text())
+                self.marked_key = key
+                self.marked_version += 1
+                self.marked_state(status="updated", version=self.marked_version, **info,
+                                  note=res.stdout.strip().splitlines()[-1:] and res.stdout.strip().splitlines()[-1])
+                print(f"[{dt.datetime.now():%H:%M:%S}] marked view updated", flush=True)
+            except Exception as exc:  # noqa: BLE001 - the last good marked view stays up
+                self.marked_state(status="error", message=str(exc)[-600:])
+                print(f"[{dt.datetime.now():%H:%M:%S}] marked view failed: {exc}", flush=True)
 
     def publish(self, status: str, message: str = "", bump: bool = False) -> None:
         with self.cond:
@@ -181,7 +285,8 @@ class Builder:
                 return
             self.state = {"version": self.state["version"] + (1 if bump else 0),
                           "status": status, "message": message,
-                          "when": dt.datetime.now().strftime("%H:%M:%S")}
+                          "when": dt.datetime.now().strftime("%H:%M:%S"),
+                          "marked": self.state.get("marked")}
             self.cond.notify_all()
         print(f"[{self.state['when']}] {status}{': ' + message if message else ''}", flush=True)
 
@@ -248,6 +353,8 @@ class Builder:
                 self.last_duration = time.monotonic() - t0
                 self.publish("updated", f"{self.last_duration:.0f} s" + (f" — {note}" if note else ""),
                              bump=True)
+                if self.baseline:
+                    self.marked_wanted.set()
             except Exception as exc:  # noqa: BLE001 - report and keep serving the last good site
                 self.publish("error", str(exc))
                 if not isinstance(exc, RuntimeError):
@@ -407,6 +514,8 @@ def record_question(out: Path, payload: dict) -> dict:
         "equation": str(payload.get("equation", ""))[:200],
         "page": str(payload.get("page", ""))[:200],
         "anchor": str(payload.get("anchor", ""))[:200],
+        # The view it was asked from; the source is always located in the clean sources.
+        "view": "marked" if payload.get("view") == "marked" else "clean",
     }
     q["source"] = locate(q["text"])
     q["prompt"] = make_prompt(q)
@@ -450,8 +559,24 @@ def make_handler(builder: Builder, out: Path):
             if path.startswith("/__preview/"):
                 f = PREVIEW_ASSETS / Path(path).name
                 return self.file(f) if f.is_file() else self.send_error(404)
+            if path == "/__marked.pdf":
+                f = out / "marked" / "manuscript" / "diff.pdf"
+                if not f.is_file():
+                    return self.send_error(404, "no marked PDF yet")
+                data = f.read_bytes()
+                return self.send_bytes(data, "application/pdf")
+            if path == "/__review/annotations.json":
+                f = out / "marked" / "annotations.json"
+                return self.file(f) if f.is_file() and builder.baseline else self.json({})
+            if path == "/__review/letter":
+                f = builder.letter()
+                if not f:
+                    return self.send_error(404, "no response letter configured")
+                return self.send_bytes(f.read_bytes(), self.guess_type(str(f)))
+            if path == "/marked" or path.startswith("/marked/"):
+                return self.marked(path[len("/marked"):] or "/")
             if path == "/__state":
-                return self.json({**builder.state, "root": str(ROOT)})
+                return self.json({**builder.state, "root": str(ROOT), "baseline": builder.baseline})
             if not (out / "site").exists():
                 page = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Preview</title></head>"
                         "<body style='font:15px system-ui;margin:3em'><p>Building the first preview "
@@ -466,6 +591,26 @@ def make_handler(builder: Builder, out: Path):
                 html = html.replace("</body>", INJECT + "</body>", 1) if "</body>" in html else html + INJECT
                 return self.send_bytes(html.encode(), "text/html; charset=utf-8")
             return super().do_GET()
+
+        def marked(self, rest: str):
+            site = (out / "marked-site").resolve()
+            if not site.exists():
+                msg = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Marked view</title></head>"
+                       "<body style='font:15px system-ui;margin:3em'><p>The marked view is being built "
+                       "(or no baseline is set); this page reloads when it is ready.</p></body></html>")
+                return self.send_bytes(msg.replace("</body>", INJECT + "</body>").encode(),
+                                       "text/html; charset=utf-8")
+            if rest.endswith("/"):
+                rest += "index.html"
+            target = (site / rest.lstrip("/")).resolve()
+            if not target.is_relative_to(site) or not target.is_file():
+                return self.send_error(404)
+            if target.suffix == ".html":
+                html = target.read_text(errors="replace")
+                html = html.replace("</body>", INJECT + "</body>", 1) if "</body>" in html else html + INJECT
+                return self.send_bytes(html.encode(), "text/html; charset=utf-8")
+            ctype = self.guess_type(str(target))
+            return self.send_bytes(target.read_bytes(), ctype)
 
         def do_POST(self):
             if self.path == "/__rebuild":
@@ -490,7 +635,7 @@ def make_handler(builder: Builder, out: Path):
             return self.json(q)
 
         def file(self, f: Path):
-            ctype = {".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
+            ctype = {".js": "text/javascript", ".css": "text/css", ".json": "application/json"}.get(f.suffix, "application/octet-stream")
             return self.send_bytes(f.read_bytes(), ctype + "; charset=utf-8")
 
         def json(self, obj):
@@ -548,6 +693,12 @@ def main() -> int:
                          "duration when that is longer, up to half of --max-wait (default 10)")
     ap.add_argument("--eager", action="store_true",
                     help="rebuild even when no preview page is open")
+    ap.add_argument("--baseline", default=None,
+                    help="Git ref (commit or tag) to mark changes against: adds the Marked view "
+                         "(default research-project.yml review.baseline; '' turns it off)")
+    ap.add_argument("--annotations", default=None,
+                    help="private sidecar explaining the marked changes (default research-project.yml "
+                         "review.annotations, which must be under .agent-runtime/)")
     ap.add_argument("--once", action="store_true", help="build the preview once and exit (no server)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--request", action="store_true",
@@ -571,16 +722,29 @@ def main() -> int:
         print("preview rebuild requested" + (" and hold released" if args.release else ""))
         return 0
     builder = Builder(out, args.build_pdf)
+    builder.baseline = review_baseline(args.baseline)
+    builder.annotations = review_annotations(args.annotations) if builder.baseline else None
+    if builder.baseline:
+        print(f"marked view: changes since {builder.baseline}", flush=True)
     pdf = builder.build_dir / f"{builder.main}.pdf"
     if not pdf.exists() and not args.build_pdf:
         print(f"no {pdf.relative_to(ROOT)} yet: build the PDF (or pass --build-pdf)", file=sys.stderr)
     if args.once:
         builder.rebuild(pdf=args.build_pdf and not pdf.exists(), render=pdf.exists() or args.build_pdf)
+        if builder.baseline and builder.state["status"] == "updated":
+            builder.rebuild_marked()
+            if (builder.state.get("marked") or {}).get("status") != "updated":
+                return 1
         return 0 if builder.state["status"] == "updated" else 1
     threading.Thread(target=builder.rebuild, daemon=True,
                      kwargs={"pdf": args.build_pdf and not pdf.exists(),
                              "render": pdf.exists() or args.build_pdf}).start()
 
+    if builder.baseline:
+        threading.Thread(target=builder.marked_loop, daemon=True).start()
+        if (out / "marked-site").exists():
+            builder.marked_state(status="updated", version=0, **(json.loads(
+                (out / "marked" / "review.json").read_text()) if (out / "marked" / "review.json").exists() else {}))
     hold_file(out).unlink(missing_ok=True)        # a hold from an earlier session is stale
     threading.Thread(target=watch_loop, args=(builder, args), daemon=True).start()
     server = None

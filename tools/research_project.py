@@ -66,6 +66,17 @@ def validate(m, root=None):
     patterns = m['maintenance'].get('protected_paths')
     if not isinstance(patterns,list) or not patterns or not all(isinstance(x,str) for x in patterns):
         errors.append('maintenance.protected_paths must be nonempty strings')
+    if 'review' in m:
+        review = m['review']
+        if not isinstance(review, dict) or set(review) - {'baseline', 'annotations'}:
+            errors.append('review: expected an object with only baseline and annotations')
+        elif 'baseline' in review and not (isinstance(review['baseline'], str)
+                                          and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/@^~-]*', review['baseline'])):
+            errors.append('review.baseline must be a Git ref (commit or tag)')
+        if isinstance(review, dict) and 'annotations' in review and not (
+                isinstance(review['annotations'], str) and review['annotations'].startswith('.agent-runtime/')
+                and '..' not in review['annotations'].split('/')):
+            errors.append('review.annotations must be a private path under .agent-runtime/')
     if 'layout' in m:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from check_layout import validate_layout

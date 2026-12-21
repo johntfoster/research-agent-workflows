@@ -1,3 +1,36 @@
+# v0.14.0 — Clean | Marked review views in the preview
+
+- `preprint-preview`: with a diff baseline (`review.baseline` in
+  `research-project.yml`, schema-validated, or `watch.py --baseline <ref>`)
+  the live preview adds a Marked view of the manuscript with the changes
+  since that Git ref, a Clean | Marked toggle that keeps the position
+  (nearest section/equation label), next/previous change navigation (◀ ▶,
+  `n`/`p`) with a change count, the marked copy's build time, and a PDF of
+  the marked copy (`/__marked.pdf`). No baseline: unchanged behaviour.
+- New `tools/preprint_site/review_diff.py`: flattens the baseline (`git
+  show`, no checkout) and the working tree, runs latexdiff (CFONT,
+  whole-formula math markup, no citation markup, `\label` not a safe
+  command), renders through the same tex4ht pipeline from a shadow root,
+  and falls back to coarser markup (math coarse, off, paragraph diff) when
+  latexdiff or the render fails. Deleted formulas stay visible, without
+  their labels and tags.
+- `watch.py` rebuilds the marked copy after each clean rebuild (it may lag)
+  and serves it under `/marked/`. Ask works from both views and is always
+  located in the clean sources; the question records the view.
+- Hover explanations in the Marked view from a private sidecar under
+  `.agent-runtime/` (`review.annotations`, `preview-review-annotations/1`
+  JSON): each change maps to review points by snippet/label entries, else
+  its nearest enclosing equation, subsection or section label; popups quote
+  the request and response and link the response letter; unexplained
+  changes are styled and can be filtered. `review_diff.py --draft-from`
+  drafts the sidecar from a response matrix.
+- Local preview only, enforced: `build_site.py` never reads the review
+  settings, refuses a marked render without the watcher's internal
+  `--local-review`, and never copies `diff.pdf`/annotation data; a test
+  builds the public site with review mode on and checks that no marked
+  view, toggle, diff asset or reviewer text appears.
+- Tests: `tests/test_review_diff.py` (13).
+
 # v0.13.3 — open the preview in the OpenCode desktop app
 
 - `preprint-preview`: new "Open it for the user" section. In the OpenCode
