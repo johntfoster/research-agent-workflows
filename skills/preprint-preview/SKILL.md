@@ -1,6 +1,6 @@
 ---
 name: preprint-preview
-description: Start, check, open or stop a paper's live HTML preview (watch.py), and check delivery of the questions asked in it (select text -> Ask), which the preview server queues in the project's live OpenCode session. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, or when a preview question did not arrive.
+description: Start, check, open (including in the OpenCode desktop app's browser) or stop a paper's live HTML preview (watch.py), and check delivery of the questions asked in it (select text -> Ask), which the preview server queues in the project's live OpenCode session. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, or when a preview question did not arrive.
 ---
 
 # Preprint preview
@@ -27,13 +27,48 @@ it at the start of every session is safe. A new watcher runs detached (it
 outlives the turn), logging to `.agent-runtime/preview/watch.log`. Never start
 `watch.py` in the foreground from an agent: it blocks the turn.
 
-Then tell the user the address. It opens in any browser. The watcher listens
-on 127.0.0.1 by default; on a remote machine (for example Krige) reach it over
-an SSH forward (`ssh -L 8765:127.0.0.1:8765 <host>`) or, when the user asks,
-serve it on the tailnet address with `-- --host <tailnet-ip>`. In a Codespace
-use the forwarded port (keep it private).
+Then open it for the user (next section) or tell them the address.
 
-If it fails, read the end of `watch.log`. The usual cause is a missing PDF:
+## Open it for the user
+
+**In the OpenCode desktop app** (the `browser` tools are available), open the
+preview in the app's own browser. Load the `browser` skill first. The in-app
+browser loads pages through the connected OpenCode server's network, so the
+address `start_preview.py` printed works as is, even when the server runs on
+a remote machine: no SSH forward, tailnet address or tunnel is needed.
+
+The first navigation in a session often fails with `[browser.navigation_failed]
+Navigation timed out after 15s before a page committed` while the in-app
+browser starts up; an immediate retry loads the page. The watcher is not at
+fault. Retry once before you diagnose anything, and do not report the first
+timeout to the user:
+
+```js
+const url = "<address from start_preview.py>"
+const open = () => tools.browser.tabs.open({ url })
+let tab
+try { tab = await open() } catch (e) {
+  if (!String(e).includes("browser.navigation_failed")) throw e
+  tab = await open()          // the first navigation of a session often times out once
+}
+return tab                    // tab.title is the paper's title when it loaded
+```
+
+Only if the retry also fails, check `T/start_preview.py --status`, `curl -s
+-o /dev/null -w '%{http_code}' <address>` and the end of `watch.log`. Do not
+conclude that the in-app browser cannot reach the server, and do not switch
+between `127.0.0.1` and `localhost` to work around a single timeout.
+
+**In another browser**, give the user the address. The watcher listens on
+127.0.0.1 by default; when the server is a remote machine, reach it over an
+SSH forward (`ssh -L 8765:127.0.0.1:8765 <host>`) or, when the user asks, serve
+it on a private network address with `-- --host <address>`; anyone who can
+reach that address can send Ask messages into the session. In a Codespace use
+the forwarded port (keep it private).
+
+## If it does not start
+
+Read the end of `watch.log`. The usual cause is a missing PDF:
 the preview follows the PDF build, so build the PDF once
 (latex-build skill) or pass `-- --build-pdf`. After edits, build
 the PDF once per unit of work, or run `T/watch.py --request` for changes

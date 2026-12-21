@@ -1,3 +1,13 @@
+# v0.13.3 — open the preview in the OpenCode desktop app
+
+- `preprint-preview`: new "Open it for the user" section. In the OpenCode
+  desktop app the agent opens the preview in the app's own browser (the
+  `browser` tools), which reaches the server's network directly, so no SSH
+  forward, tailnet address or tunnel is needed. The first navigation of a
+  session often times out once; the skill retries once before diagnosing.
+  The SSH-forward, private-address and Codespace routes remain for other
+  browsers.
+
 # v0.13.2 — environment CI fetches full history
 
 - `templates/workflows/environment.yml` checks out with `fetch-depth: 0`.
