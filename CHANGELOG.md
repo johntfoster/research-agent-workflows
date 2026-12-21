@@ -1,3 +1,22 @@
+# v0.14.1 — Site workflow can build the manuscript PDF
+
+- `research-site.yml` gains an opt-in `build-pdf` input (default `false`;
+  existing consumers are unchanged). When true, it compiles
+  `authority.manuscript` from `research-project.yml` with latexmk from the
+  repository root (so `./.latexmkrc` applies; `-pdf` is added only when no rc
+  file sets `$pdf_mode`), inside a TeX Live container pinned by digest
+  (`texlive-image`, default `texlive/texlive@sha256:24face11…4b68`, run with
+  `--network none`), and copies the result to `site/manuscript/main.pdf`,
+  where `build_site.py` publishes it. A LaTeX failure fails the job with the
+  log tail and a file annotation; a non-relative or missing manuscript path
+  and an undigested image are rejected. The public site therefore always
+  carries the PDF of the committed sources, without committing a PDF.
+- Not cached: the image pull (~1 min) dominates and a multi-GB image cache
+  would cost as much to restore; latexmk aux files are rebuilt each run so
+  the PDF never depends on stale state.
+- Tests: `tests/test_site_workflow.py` (6), including the run script executed
+  against a stubbed `docker`.
+
 # v0.14.0 — Clean | Marked review views in the preview
 
 - `preprint-preview`: with a diff baseline (`review.baseline` in

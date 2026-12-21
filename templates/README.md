@@ -6,7 +6,9 @@ retain their legacy behavior outside explicitly frozen maintenance.
 
 Reusable workflows under .github/workflows cover conformance and commit logs,
 site build/link/deploy, immutable source packaging, and an explicit manuscript
-build. Pin workflow references to the same released commit as the submodule.
+build. The site workflow's opt-in `build-pdf: true` (v0.14.1) compiles the
+manuscript with latexmk in a digest-pinned TeX Live container into
+`site/manuscript/main.pdf`, for repositories that do not commit a PDF. Pin workflow references to the same released commit as the submodule.
 The manuscript workflow is disabled by default and also rejects frozen manifests.
 It is provided for future authorized work, not executed by this migration.
 
