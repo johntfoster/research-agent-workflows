@@ -228,6 +228,17 @@ class HistoryDerivedDisclosure(unittest.TestCase):
         self.assertIn('reviewed by the authors;', tex)
         self.assertIn('The authors take full responsibility', tex)
 
+    def test_registry_attribution_is_kept(self):
+        reg = self.registry()
+        reg['tools'].append({'name': 'OpenClaw', 'provider': 'OpenClaw', 'model_versions': ['DeepSeek V4 Flash'],
+                             'model_identifiers': ['deepseek/deepseek-v4-flash']})
+        (self.root / 'provenance' / 'ai-use.yml').write_text(json.dumps(reg, indent=2) + '\n')
+        self.commit('paper.tex', 'Worker', 'deepseek/deepseek-v4-flash (assistant); Codex gpt-6-astra worker')
+        self.assertEqual(ai_disclosure.main([]), 0)
+        tools = {t['name']: t['model_identifiers'] for t in self.registry()['tools']}
+        self.assertEqual(tools['OpenAI Codex'], ['gpt-6-astra'])
+        self.assertEqual(tools['OpenClaw'], ['deepseek/deepseek-v4-flash'])
+
     def test_unmapped_model_is_added_with_its_id(self):
         self.commit('paper.tex', 'New model', 'openai/gpt-7-nova via OpenClaw')
         self.assertEqual(ai_disclosure.main([]), 0)

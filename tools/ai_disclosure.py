@@ -379,10 +379,12 @@ def merge_history(registry: dict[str, Any], observed: list[tuple[str, str | None
         prefix = token.lower().rsplit("/", 1)[0] if "/" in token else None
         provider = entry["provider"] if entry else table["providers"].get(prefix or "", prefix or "Unknown")
         tool_name = harness or (entry or {}).get("tool") or table["default_tool"].get(provider, provider)
-        # Already recorded under any tool with this harness?  Compare canonically.
-        tool = next((t for t in tools if t["name"] == tool_name), None)
-        if tool and key in {canonical(i) for i in tool.get("model_identifiers", [])}:
+        # Already recorded under any tool?  The registry's attribution is
+        # authoritative (a commit line can name a second harness, e.g. "model X;
+        # Codex worker for Y"), so history only adds models that are missing.
+        if any(key in {canonical(i) for i in t.get("model_identifiers", [])} for t in tools):
             continue
+        tool = next((t for t in tools if t["name"] == tool_name), None)
         display = entry["name"] if entry else key
         if tool is None:
             tool = {"name": tool_name, "provider": table["harness_providers"].get(tool_name, provider),

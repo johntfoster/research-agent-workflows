@@ -1,3 +1,12 @@
+# v0.15.2 — keep the registry's model attribution
+
+- `tools/ai_disclosure.py`: a model already recorded under any tool in
+  `provenance/ai-use.yml` is no longer re-added under the harness a commit
+  line happens to mention (e.g. "deepseek-v4-flash (assistant); Codex …
+  worker" filed DeepSeek under OpenAI Codex). History only adds models that
+  are missing; the registry's attribution is authoritative.
+- Tests: `test_registry_attribution_is_kept`.
+
 # v0.15.1 — disclosure wording for co-authored papers
 
 - `tools/ai_disclosure.py`: `provenance/ai-use.yml` may set
