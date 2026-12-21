@@ -12,6 +12,17 @@ Ask feature does not exist on the published site. The tools are in
 `python3 .agent/shared/tools/preprint_site/`. Run everything from the paper
 root. A paper has a preview when it has `site/site.json`.
 
+## Just open it
+
+When the user asks only to open (or show, or bring up) the preview, do not start,
+restart or rebuild anything:
+
+1. `T/start_preview.py --status`. If it exits 1, the preview is not running:
+   say so and offer to start it (next section); do not start it unasked.
+2. Otherwise open the printed address for the user (see "Open it for the
+   user"). Reuse a tab already showing it: `tabs.list`, then `navigate` and
+   `tabs.focus` that tab; open a new tab only when none shows it.
+
 ## Start it
 
 ```
@@ -79,7 +90,9 @@ that need no PDF; see the Live HTML preview rules in `AGENTS.shared.md`.
 With a diff baseline the preview also shows a **Marked** copy: the current
 manuscript with the changes since that Git commit or tag marked up (added
 text blue and underlined, deleted text red and struck through; changed
-formulas shown whole, the deleted version in red above the current one).
+formulas shown whole, the deleted version in red above the current one; a
+formula that only gained its equation number, or only changed its label, is
+shown once, unmarked, with just a new number marked as added).
 The baseline is `review.baseline` in `research-project.yml`, e.g.
 `"review": {"baseline": "v1.0-submitted"}`, or `-- --baseline <ref>` for
 one run (`--baseline ''` turns it off). Without a baseline the preview is
@@ -89,7 +102,9 @@ unchanged.
   the position (anchored to the nearest section or equation label).
 - In Marked: ◀ ▶ (or `p` / `n`) step through the changes; the bar shows the
   change count, the baseline and when the marked copy was built. **PDF**
-  downloads the marked copy typeset by latexdiff (`/__marked.pdf`).
+  downloads the marked copy typeset by latexdiff (`/__marked.pdf`) in the
+  same style (under LuaLaTeX, lua-ul draws the underline and strike-through;
+  other engines get the colours alone).
 - The marked copy is rebuilt after each clean rebuild and may lag behind it
   (seconds to a minute); the last good one stays up if a build fails.
 - Ask works in both views and always points at the clean source file and
@@ -138,7 +153,11 @@ with `id`, `concern`, `response`, `labels`):
 T/review_diff.py --draft-from <matrix.json> --annotations .agent-runtime/<revision>/annotations.json [--letter <pdf>]
 ```
 
-then refine it with `entries`. Popups never interfere with Ask: selecting
+then refine it with `entries` (the review-response-manager skill, step 7, gives
+the procedure) and check coverage with
+`T/review_diff.py --report --output .agent-runtime/preview/marked`, which lists
+unexplained changes, stale entries and over-broad text snippets from the last
+marked build. Popups never interfere with Ask: selecting
 text inside a change still asks about the clean source lines.
 
 How it is built (`T/review_diff.py --baseline <ref> --output DIR`, which
@@ -150,6 +169,49 @@ a shadow root of symlinks. If latexdiff or the render fails, coarser tiers
 follow (math markup coarse, off, then whole paragraphs), so a page is
 always produced; the bar's tooltip names the tier used. Nothing in the
 paper is written.
+
+## Ctrl-click: open the TeX source
+
+Ctrl-click (Cmd-click on macOS) a word or a displayed equation in the preview
+(clean or marked view) to open its source file at that line in a terminal editor
+of the OpenCode desktop session. The page posts the word and the words around it
+(or the equation's label) to the preview server, which locates the line in the
+TeX sources and writes `.agent-runtime/preview/open-request.json`. The desktop
+GUI plugin `opencode-plugins/tex-source-open` reads that file through the
+OpenCode server, in the directory of the session the window shows, and for each
+new request starts a terminal in that session whose program is the editor at the
+line (no shell, so login shells that start tmux cannot intercept it), shows its
+tab and gives it the keyboard. Quitting the editor closes the terminal.
+
+- **Editor:** `PREVIEW_EDITOR`, `VISUAL` or `EDITOR` in the watcher's
+  environment, else `nvim`, `vim` or `vi` from its `PATH`, run by absolute path
+  on the server machine, so it reads that machine's editor configuration.
+- **File view instead:** start the watcher with `PREVIEW_OPEN_IN=panel` to open
+  the side-panel file view. The plugin also falls back to it, with an error
+  toast, when it cannot start the terminal.
+
+The plugin must be installed **on the machine that runs OpenCode Desktop**: the
+app runs GUI plugins only from its own machine, so the plugin is never listed in
+a paper's `opencode.json` (`sync_agent_workflows.py` removes old entries).
+Install or check it where the app runs:
+
+```
+python3 .agent/shared/tools/install_desktop_plugins.py --host <desktop-host>   # over ssh/scp
+python3 .agent/shared/tools/install_desktop_plugins.py --check --host <desktop-host>
+```
+
+(without `--host` on the desktop machine itself). Then reload the plugin in
+Settings > Extensions > Plugins, or restart the app, and approve its
+capabilities: `terminal` (show the terminal tab) and `server-write` (start the
+terminal on the server). A brief "TeX source open" toast in a session of the
+paper shows it is running. Rerun the installer after the shared core updates the
+plugin.
+
+The page shows "Opening file:line" or "Could not find this passage". A click
+that is located but does not open means the plugin is not installed, not loaded
+or not approved on the desktop machine, or the window shows no session of this
+paper.
+Links keep their own Ctrl-click.
 
 ## Questions from the preview
 

@@ -52,6 +52,9 @@ CONFIG = 'opencode.json'
 SCHEMA = 'https://opencode.ai/config.json'
 SKILL_PATHS = ['.agent/shared/skills', 'agent_local/skills']
 INSTRUCTIONS = ['.agent/shared/AGENTS.shared.md']
+# Desktop GUI plugins run only on the machine of OpenCode Desktop, so they are installed there
+# (tools/install_desktop_plugins.py), never listed in a paper's opencode.json; drop old entries.
+RETIRED_PLUGINS = ['./.agent/shared/opencode-plugins/tex-source-open']
 OTHER_CONFIGS = ('opencode.jsonc', '.opencode/opencode.json', '.opencode/opencode.jsonc')
 LEGACY_BRIDGES = ('CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md')
 LEGACY_SKILL_DIRS = ('.claude/skills', '.agents/skills', '.codex/skills', '.github/skills', '.opencode/skills')
@@ -138,6 +141,10 @@ def merge_config(config: dict) -> dict:
         if not isinstance(have, list):
             raise ValueError(f'{CONFIG}: "{key}" must be a list')
         out[key] = wanted + [x for x in have if x not in wanted]
+    if isinstance(out.get('plugins'), list):
+        out['plugins'] = [x for x in out['plugins'] if x not in RETIRED_PLUGINS]
+        if not out['plugins']:
+            del out['plugins']
     return out
 
 

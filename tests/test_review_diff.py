@@ -86,6 +86,42 @@ class ReviewDiffTests(unittest.TestCase):
         self.assertIn("\\DIFadd{", out["diff"])
         self.assertIn("\\label{eq:energy}", out["diff"])
 
+    @unittest.skipUnless(shutil.which("latexdiff"), "latexdiff not installed")
+    def test_display_that_only_gained_its_number_marks_the_number_alone(self):
+        doc = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\nText.\n%s\nEnd.\n\\end{document}\n"
+        old = doc % ("\\[ a=b. \\]\n"
+                     "\\begin{align}\n p&=\\frac13 q, \\notag\\\\[2pt]\n r&=s. \\label{eq:r}\n\\end{align}\n"
+                     "\\begin{equation}\n c=d. \\label{eq:old}\n\\end{equation}\n"
+                     "\\begin{equation*}\n e=f.\n\\end{equation*}\n")
+        new = doc % ("\\begin{equation}\n a=b. \\label{eq:ab}\n\\end{equation}\n"
+                     "\\begin{align}\n p&=\\frac{1}{3} q, \\label{eq:p}\\\\[2pt]\n r&=s. \\label{eq:r}\n\\end{align}\n"
+                     "\\begin{equation}\n c=d. \\label{eq:new}\n\\end{equation}\n"
+                     "\\begin{equation}\n e=g. \\label{eq:eg}\n\\end{equation}\n")
+        (self.root / "w").mkdir()
+        (self.root / "w" / "old.tex").write_text(old)
+        (self.root / "w" / "new.tex").write_text(new)
+        out = json.loads(self.py(
+            "import review_diff as r, json, pathlib\n"
+            "w = pathlib.Path('w')\n"
+            "d = r.latexdiff(w/'old.tex', w/'new.tex', ['--math-markup=whole'])\n"
+            "c, n, l = r.collapse_number_only(d, (w/'old.tex').read_text())\n"
+            "print(json.dumps({'diff': c, 'numbered': n, 'relabelled': l}))"))
+        d = out["diff"]
+        self.assertEqual((out["numbered"], out["relabelled"]), (2, 1))
+        self.assertIn("\\DIFnumbegin{1}\\begin{equation}\n a=b.", d)       # unmarked formula
+        self.assertIn("\\DIFnumbegin{1}\\begin{align}", d)                 # only row 1 is new
+        self.assertEqual(d.split("\\begin{document}")[1].count("\\DIFnumrow"), 2)
+        self.assertIn("\\label{eq:new}", d)                                # relabel: plain
+        self.assertNotIn("\\DIFdel{c=d", d)
+        self.assertIn("\\DIFadd{e=g", d)                                   # a real change stays
+        self.assertIn("\\providecommand{\\DIFnumbegin}", d)
+        html = ('<p>x <span class="difmark" data-dif="num-begin" data-rows="1"></span></p>'
+                '<div class="eqblock" id="eq:ab">\\begin {equation} a \\tag {1}\\end {equation}</div>'
+                '<p class="cont"><span class="difmark" data-dif="num-end"></span>y</p>')
+        tagged = json.loads(self.py(f"import review_diff as r, json\nprint(json.dumps(r.number_hunks({html!r})))"))
+        self.assertEqual([(h["kind"], h["eq"]) for h in tagged[1]], [("num", "eq:ab")])
+        self.assertIn('data-rows="1" data-hunk="0"', tagged[0])
+
     def test_paragraph_fallback_marks_whole_paragraphs_and_drops_deleted_labels(self):
         d = self.py(
             "import review_diff as r\n"
@@ -210,18 +246,36 @@ class ReviewDiffTests(unittest.TestCase):
                                  f"b, h = r.number_hunks({body!r})\nprint(json.dumps(r.resolve(h, {side!r})))"))
         self.assertFalse(res["hunks"][3]["explained"])
         self.assertGreaterEqual(res["unexplained"], 1)
+        side["entries"] += [{"label": "sec:none", "note": "stale"}, {"text": "e", "note": "too broad"}]
+        side["points"].append({"id": "C9", "labels": []})
+        cov = json.loads(self.py("import review_diff as r, json\n"
+                                 f"b, h = r.number_hunks({body!r})\ns = {side!r}\n"
+                                 "print(json.dumps(r.coverage(h, s, r.resolve(h, s))))"))
+        self.assertEqual(cov["changes"], 5)
+        self.assertEqual(cov["unused_entries"], ["sec:none"])
+        self.assertEqual(cov["per_point"]["C9"], 0)
+        self.assertTrue(all("text" in u for u in cov["unexplained"]))
+        many = [{"n": i, "kind": "add", "eq": None, "sub": None, "sec": "sec:a", "text": f"the \\(H\\) {i}"}
+                for i in range(5)]
+        s2 = {"points": [], "entries": [{"text": "\\(h\\)", "note": "case-insensitive, so too broad"}]}
+        cov2 = json.loads(self.py("import review_diff as r, json\n"
+                                  f"h = {many!r}\ns = {s2!r}\nprint(json.dumps(r.coverage(h, s, r.resolve(h, s))))"))
+        self.assertEqual(cov2["broad_text_entries"], [{"text": "\\(h\\)", "changes": 5}])
 
     def test_draft_sidecar_from_response_matrix(self):
         m = self.root / ".agent-runtime" / "m.json"
         m.parent.mkdir(parents=True, exist_ok=True)
         m.write_text(json.dumps({"points": [{"id": "B4", "concern": "c", "response": "r",
-                                             "labels": "['sec:a', 'eq:energy']"}]}))
+                                             "labels": "['sec:a', 'eq:energy']"},
+                                            {"id": "B-edit-1", "concern": "c"}, {"id": "Editor", "concern": "c"}]}))
         dest = self.root / ".agent-runtime" / "side.json"
         args = [sys.executable, str(TOOLS / "review_diff.py"), "--draft-from", str(m), "--annotations", str(dest)]
         self.assertEqual(subprocess.run(args, cwd=self.root, env=self.env, capture_output=True).returncode, 0)
         side = json.loads(dest.read_text())
         self.assertEqual(side["points"][0], {"id": "B4", "reviewer": "Reviewer B", "point": 4, "request": "c",
                                              "response": "r", "labels": ["sec:a", "eq:energy"]})
+        self.assertEqual([(p["reviewer"], p["point"]) for p in side["points"][1:]],
+                         [("Reviewer B", None), ("Editor", None)])
         self.assertNotEqual(subprocess.run(args, cwd=self.root, env=self.env, capture_output=True).returncode, 0)
 
     def test_annotation_config_stays_private(self):

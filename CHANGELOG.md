@@ -1,3 +1,46 @@
+# v0.17.0 — Ctrl-click to the TeX source; explained review changes
+
+- Preview: Ctrl-click (Cmd-click) a word or displayed equation to open its TeX
+  source at that line in a terminal editor of the OpenCode desktop session. `watch.py` locates the
+  word by its neighbours (or the equation's `\label`) and writes
+  `.agent-runtime/preview/open-request.json`; the new desktop GUI plugin
+  `opencode-plugins/tex-source-open` reads it through the OpenCode server in
+  the routed session's directory and starts a terminal there running the
+  editor at the line (`PREVIEW_EDITOR`/`VISUAL`/`EDITOR`, else nvim or vim;
+  `PREVIEW_OPEN_IN=panel` opens the file view instead). OpenCode Desktop runs
+  GUI plugins only from its own machine, so `tools/install_desktop_plugins.py
+  [--host H] [--check]` installs the plugin where the desktop app runs;
+  `sync_agent_workflows.py` removes old `opencode.json` entries for it.
+- `review_diff.py --report`: coverage of the private explanation sidecar
+  (unexplained changes with their text, stale entries, over-broad text
+  snippets, points that explain nothing), also written as `coverage.json`
+  beside the marked build. Change text is extracted without marker-tag
+  fragments; `--draft-from` keeps the reviewer of ids such as `B-edit-1` and
+  names such as `Editor`.
+- `review-response-manager`: fix the submitted baseline, record matrix
+  `labels`, and explain every change of the marked preview with an honest,
+  regenerable sidecar (step 7). `preprint-preview` documents Ctrl-click, the
+  coverage report, and a "Just open it" path that opens a running preview
+  (reusing its tab) without starting or rebuilding anything.
+- Tests: Ctrl-click location and open requests (editor argv), the `/__open`
+  endpoint, removal of retired plugin entries from `opencode.json`, coverage and
+  draft id forms.
+- Marked view: a display that only gained its equation number (an unnumbered
+  `\[ \]`, `equation*` or `align*` row that is now numbered) is no longer shown
+  twice, red and blue. `review_diff.py` collapses such latexdiff pairs into the
+  current display between `\DIFnumbegin{rows}` and `\DIFnumend`, with
+  `\DIFnumrow` on each newly numbered row; the HTML preview and the marked PDF
+  mark those numbers alone (blue, underlined). Rows numbered in the baseline
+  stay plain, and a display whose label alone changed is shown unmarked. The
+  baseline's numbering is read from its flattened source, since latexdiff
+  unnumbers every deleted display.
+- Marked PDF in the preview's style: added text blue and underlined, deleted
+  text red and struck through (lua-ul under LuaLaTeX), changed formulas
+  coloured whole; deleted displays drop their `\label`s, so amsmath no longer
+  reports duplicate labels from deleted `align*` rows.
+- The watcher rebuilds the marked view when `review_diff.py` changes, not only
+  when the manuscript does.
+
 # v0.16.0 — Schedule intensive research work through Slurm
 
 - Route intensive builds, tests and sweeps to the new `slurm-compute` skill.

@@ -288,6 +288,51 @@
     ev.preventDefault();
     openPanel();
   });
+  // ---- Ctrl-click (Cmd-click): open the TeX source of a word or equation in the editor.
+  // The server locates it and the OpenCode desktop plugin tex-source-open opens the file
+  // at that line in the session's side panel. Links keep their own Ctrl-click.
+  const SKIP = ".hy, .marginnote, .sidenote, .note, .diffdel, .diffdel-block, mjx-container, #preview-review, #preview-ask";
+  function plainText(range) {
+    const frag = range.cloneContents();
+    frag.querySelectorAll(SKIP).forEach((n) => n.replaceWith(" "));
+    return frag.textContent.replace(/\u00ad/g, "");
+  }
+  function caretAt(x, y) {
+    if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
+    const p = document.caretPositionFromPoint && document.caretPositionFromPoint(x, y);
+    if (!p) return null;
+    const r = document.createRange(); r.setStart(p.offsetNode, p.offset); return r;
+  }
+  function clickedWord(ev) {
+    const caret = caretAt(ev.clientX, ev.clientY);
+    if (!caret || caret.startContainer.nodeType !== 3) return null;
+    const node = caret.startContainer, text = node.nodeValue.replace(/\u00ad/g, " ");
+    let a = caret.startOffset, b = caret.startOffset;
+    while (a > 0 && /[\w'’]/.test(text[a - 1])) a--;
+    while (b < text.length && /[\w'’]/.test(text[b])) b++;
+    if (a === b) return null;
+    const block = node.parentElement.closest("p, li, figcaption, h3, h4, td, div") || article;
+    const pre = document.createRange(); pre.setStart(block, 0); pre.setEnd(node, a);
+    const post = document.createRange(); post.setStart(node, b); post.setEndAfter(block.lastChild || block);
+    return { word: node.nodeValue.slice(a, b), before: plainText(pre), after: plainText(post) };
+  }
+  article.addEventListener("click", async (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.button !== 0) return;
+    if (ev.target.closest && ev.target.closest("a, button, input, textarea, select, #preview-review, #preview-ask")) return;
+    const eq = ev.target.closest && ev.target.closest(".eqblock[data-label]");
+    const payload = eq ? { label: eq.getAttribute("data-label") } : clickedWord(ev);
+    if (!payload) return;
+    ev.preventDefault();
+    payload.view = MARKED ? "marked" : "clean";
+    try {
+      const r = await fetch("/__open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const req = await r.json();
+      showToast(req.located ? `Opening ${req.file}:${req.line}` : "Could not find this passage in the TeX sources");
+    } catch (e) {
+      showToast("could not reach the preview server: " + e.message);
+    }
+  });
+
   // ---- Clean | Marked: the review copy with the changes since a baseline (latexdiff)
   const bar = document.createElement("div");
   bar.id = "preview-review";
@@ -352,6 +397,29 @@
   // then group adjacent deletions and additions into changes for navigation.
   const changes = [], groups = [];
   let notes = null, onlyUnexplained = false;
+  // Mark the equation numbers of the given rows (1-based; all when empty) of a typeset display.
+  // Rows come from the assistive MathML (mtr, or mlabeledtr when numbered); the k-th numbered
+  // row owns the k-th tag (an id "mjx-eqn…" in both SVG and CHTML output).
+  function markNumbers(container, rows) {
+    const tags = [...container.querySelectorAll('[id^="mjx-eqn"]')];
+    const table = container.querySelector("mjx-assistive-mml > math > mtable");
+    const trs = table ? [...table.children].filter((r) => /^(mtr|mlabeledtr)$/i.test(r.tagName)) : [];
+    let k = 0;
+    trs.forEach((tr, i) => {
+      if (!/^mlabeledtr$/i.test(tr.tagName)) return;
+      const tag = tags[k++];
+      if (!tag || (rows.length && !rows.includes(i + 1))) return;
+      tag.classList.add("diffnum");
+      if (tag instanceof SVGGraphicsElement && tag.getBBox) {      // SVG: draw the underline
+        const b = tag.getBBox();
+        const u = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        u.setAttribute("x", b.x); u.setAttribute("width", b.width);
+        u.setAttribute("y", b.y - 90); u.setAttribute("height", 45);
+        u.setAttribute("class", "diffnum-rule");
+        tag.appendChild(u);
+      }
+    });
+  }
   function markBlocks() {
     const marks = [...article.querySelectorAll("span.difmark")];
     const open = {};
@@ -363,8 +431,19 @@
       if (!start) continue;
       const range = document.createRange();
       range.setStartAfter(start); range.setEndBefore(mk);
-      const cls = kind === "add" ? "diffadd" : "diffdel";
       const hunk = mk.dataset.hunk;
+      if (kind === "num") {          // a display that only gained numbers: mark those numbers alone
+        const rows = (start.dataset.rows || "").split(",").map(Number).filter(Boolean);
+        for (const eb of article.querySelectorAll(".eqblock")) {
+          if (!range.intersectsNode(eb)) continue;
+          eb.classList.add("diffnum-block");
+          if (hunk) eb.dataset.hunk = hunk;
+          start._target = start._target || eb;
+          for (const c of eb.querySelectorAll("mjx-container")) markNumbers(c, rows);
+        }
+        continue;
+      }
+      const cls = kind === "add" ? "diffadd" : "diffdel";
       const walker = document.createTreeWalker(article, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
         acceptNode(n) { return range.intersectsNode(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; } });
       const texts = [];
@@ -423,6 +502,7 @@
       + (un !== null && !onlyUnexplained ? ` (${un} unexplained)` : "");
   }
   function target(mk) {
+    if (mk._target) return mk._target;
     let el = mk.nextElementSibling && mk.nextElementSibling.matches(".diffadd, .diffdel") ? mk.nextElementSibling : mk.parentElement;
     return el.closest(".eqblock") || el;
   }

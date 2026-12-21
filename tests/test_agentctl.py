@@ -179,6 +179,7 @@ class AgentctlTests(unittest.TestCase):
         config = json.loads((self.paper / "opencode.json").read_text())
         self.assertEqual(config["skills"], [".agent/shared/skills", "agent_local/skills"])
         self.assertEqual(config["instructions"], [".agent/shared/AGENTS.shared.md"])
+        self.assertNotIn("plugins", config)
         for legacy in ("CLAUDE.md", "GEMINI.md", ".github", ".claude", ".agents", ".codex", ".opencode"):
             self.assertFalse((self.paper / legacy).exists(), legacy)
         self.assertEqual(json.loads(self.sync().stdout)["updated"], [])
@@ -186,12 +187,14 @@ class AgentctlTests(unittest.TestCase):
 
     def test_sync_merges_existing_opencode_config(self) -> None:
         (self.paper / "opencode.json").write_text(json.dumps(
-            {"model": "x/y", "skills": ["extra/skills", "agent_local/skills"], "instructions": ["NOTES.md"]}))
+            {"model": "x/y", "skills": ["extra/skills", "agent_local/skills"], "instructions": ["NOTES.md"],
+             "plugins": ["opencode-acme-plugin", "./.agent/shared/opencode-plugins/tex-source-open"]}))
         self.assertEqual(self.sync().returncode, 0)
         config = json.loads((self.paper / "opencode.json").read_text())
         self.assertEqual(config["model"], "x/y")
         self.assertEqual(config["skills"], [".agent/shared/skills", "agent_local/skills", "extra/skills"])
         self.assertEqual(config["instructions"], [".agent/shared/AGENTS.shared.md", "NOTES.md"])
+        self.assertEqual(config["plugins"], ["opencode-acme-plugin"])      # the retired entry is dropped
         (self.paper / "opencode.json").write_text('{ // comment\n}')
         result = self.sync()
         self.assertEqual(result.returncode, 2)

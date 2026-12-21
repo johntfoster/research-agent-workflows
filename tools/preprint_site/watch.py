@@ -31,6 +31,12 @@ passage, its TeX source lines and the page/anchor go to
 queues them in the project's live OpenCode session (ask_router.py). A question
 that cannot be delivered stays queued and the page copies the prompt instead.
 
+Ctrl-click (Cmd-click) on a word or equation posts /__open: the server locates the
+word (by the words around it) or the equation's \\label in the TeX sources and writes
+.agent-runtime/preview/open-request.json, which the OpenCode desktop plugin
+opencode-plugins/tex-source-open watches and opens at that line in the session's
+side panel.
+
 With a diff baseline (--baseline <ref>, or research-project.yml review.baseline)
 the server also serves a marked copy under /marked/ (review_diff.py: latexdiff
 through the same tex4ht pipeline), rebuilt after each clean rebuild; the page
@@ -50,6 +56,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -249,7 +256,8 @@ class Builder:
             if self.annotations and self.annotations.is_file():
                 side = self.annotations.read_bytes()
             key = hashlib.sha256((self.baseline + self.render_key + render_inputs_key(
-                self.build_dir, self.main)).encode() + side).hexdigest()
+                self.build_dir, self.main)).encode() + side
+                + (TOOLS / "review_diff.py").read_bytes()).hexdigest()   # a new marking rebuilds too
             if key == self.marked_key and (self.out / "marked-site").exists():
                 return
             self.marked_state(status="building", baseline=self.baseline)
@@ -472,6 +480,104 @@ def locate(text: str) -> dict | None:
     return {"file": first[1], "lines": lines, "matched_words": m.size, "selected_words": len(want)}
 
 
+LABEL = re.compile(r"\\label\s*\{([^}]+)\}")
+
+
+def locate_label(label: str) -> dict | None:
+    """The source line of \\label{label} (an equation, figure or section the reader clicked)."""
+    for path in tex_sources():
+        if path.suffix != ".tex" or not path.exists():
+            continue
+        for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            code = line.split("%")[0] if not line.lstrip().startswith("%") else ""
+            if any(m.group(1).strip() == label for m in LABEL.finditer(code)):
+                return {"file": path.relative_to(ROOT).as_posix(), "line": n, "end_line": n, "by": "label"}
+    return None
+
+
+def locate_word(before: str, word: str, after: str) -> dict | None:
+    """The source line of one clicked word, placed by the words around it.
+
+    The clicked word alone is ambiguous, so the words before and after it are matched as
+    one run against the TeX sources (as `locate` does for a selection) and the line of
+    the clicked word within that run is returned. A click outside the matched run falls
+    back to the run's nearest end."""
+    def words(t: str) -> list[str]:
+        plain = re.sub(r"\\\(.*?\\\)|\\\[.*?\\\]", " ", t, flags=re.S)
+        return [w.lower() for w in WORD.findall(plain)]
+    pre, here, post = words(before)[-12:], words(word)[:1], words(after)[:12]
+    if not here:
+        return None
+    want = pre + here + post
+    k = len(pre)
+    have = source_words()
+    keys = [w for w, _, _ in have]
+    sm = difflib.SequenceMatcher(None, keys, want, autojunk=False)
+    m = sm.find_longest_match(0, len(keys), 0, len(want))
+    if m.size < min(3, len(want)):
+        return None
+    i = m.a + min(max(k - m.b, 0), m.size - 1)
+    _, rel, n = have[i]
+    return {"file": rel, "line": n, "end_line": n, "by": "words",
+            "exact": m.b <= k < m.b + m.size, "matched_words": m.size}
+
+
+def open_request_file(out: Path) -> Path:
+    """Where a Ctrl-click asks the OpenCode desktop plugin (tex-source-open) to open a source file."""
+    return out / "open-request.json"
+
+
+def open_editor() -> str:
+    """The terminal editor a Ctrl-click opens: PREVIEW_EDITOR, VISUAL or EDITOR in the watcher's
+    environment, else nvim, vim or vi from PATH, by absolute path (the terminal's shell
+    may have a shorter PATH than the watcher)."""
+    for var in ("PREVIEW_EDITOR", "VISUAL", "EDITOR"):
+        if os.environ.get(var, "").strip():
+            return os.environ[var].strip()
+    found = next((shutil.which(e) for e in ("nvim", "vim") if shutil.which(e)), None)
+    return shlex.quote(found) if found else "vi"
+
+
+
+def open_argv(file: str, line: int) -> list[str]:
+    """The editor's argument vector, run as a session terminal's program (no shell, so login
+    shells that start tmux or print banners cannot intercept it): program by absolute path."""
+    argv = shlex.split(open_editor()) or ["vi"]
+    argv[0] = shutil.which(argv[0]) or argv[0]
+    return argv + [f"+{int(line)}", file]
+
+
+def open_command(file: str, line: int) -> str:
+    """open_argv as one shell line, for display and logs."""
+    return " ".join(shlex.quote(a) for a in open_argv(file, line))
+
+
+def record_open(out: Path, payload: dict) -> dict:
+    """Locate a Ctrl-clicked word or label in the TeX sources and post an open request.
+
+    PREVIEW_OPEN_IN chooses where the desktop plugin opens it: "terminal" (default; the
+    editor of open_editor in a new terminal of the session) or "panel" (the app's file view)."""
+    label = str(payload.get("label", ""))[:200]
+    loc = locate_label(label) if label else None
+    if loc is None:
+        loc = locate_word(str(payload.get("before", ""))[:2000], str(payload.get("word", ""))[:200],
+                          str(payload.get("after", ""))[:2000])
+    req = {"id": uuid.uuid4().hex[:8], "time": dt.datetime.now().isoformat(timespec="seconds"),
+           "epoch_ms": int(time.time() * 1000), "located": loc is not None}
+    if loc:
+        req.update(loc)
+        where = os.environ.get("PREVIEW_OPEN_IN", "terminal").strip().lower()
+        req["open_in"] = "panel" if where == "panel" else "terminal"
+        if req["open_in"] == "terminal":
+            req["argv"] = open_argv(loc["file"], loc["line"])
+            req["command"] = open_command(loc["file"], loc["line"])
+        out.mkdir(parents=True, exist_ok=True)
+        tmp = open_request_file(out).with_suffix(".tmp")
+        tmp.write_text(json.dumps(req) + "\n")
+        tmp.replace(open_request_file(out))    # atomic: the plugin never reads half a request
+    return req
+
+
 def make_prompt(q: dict) -> str:
     where = []
     if q.get("source"):
@@ -616,7 +722,7 @@ def make_handler(builder: Builder, out: Path):
             if self.path == "/__rebuild":
                 builder.requested.set()
                 return self.json({"queued": True})
-            if self.path != "/__ask":
+            if self.path not in ("/__ask", "/__open"):
                 return self.send_error(404)
             size = int(self.headers.get("Content-Length", 0))
             if size > 64_000:
@@ -625,6 +731,11 @@ def make_handler(builder: Builder, out: Path):
                 payload = json.loads(self.rfile.read(size) or b"{}")
             except json.JSONDecodeError:
                 return self.send_error(400)
+            if self.path == "/__open":
+                req = record_open(out, payload)
+                if req["located"]:
+                    print(f"[{req['time'][11:]}] open {req['file']}:{req['line']}", flush=True)
+                return self.json(req)
             q = record_question(out, payload)
             q["delivery"] = deliver(q["id"])
             where = f" ({q['source']['file']}:{q['source']['lines'][0]})" if q["source"] else ""

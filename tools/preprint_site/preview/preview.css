@@ -56,6 +56,12 @@ mjx-container.diffdel { color: #c0262d; text-decoration: none; opacity: .85; }
 .eqblock.diffdel-block { border-left: 3px solid #c0262d; padding-left: 6px; background: #fdf3f3; }
 img.diffadd-block, table.diffadd-block { outline: 2px solid #1f5fbf; }
 img.diffdel-block, table.diffdel-block { outline: 2px dashed #c0262d; opacity: .7; }
+/* A display that only gained its number: the formula stays plain, the new number is an addition. */
+.eqblock.diffnum-block .diffnum { color: #1f5fbf; }                     /* SVG: currentColor */
+.eqblock.diffnum-block mjx-mtd.diffnum mjx-mtext { border-bottom: 1px solid #1f5fbf; }   /* CHTML */
+.eqblock.diffnum-block .diffnum-rule { fill: #1f5fbf; stroke: none; }  /* SVG underline */
+.eqblock.diffnum-block.unexplained .diffnum { color: #d08a00; }
+.preview-only-unexplained .eqblock.diffnum-block:not(.unexplained) .diffnum { opacity: .35; }
 .diff-flash { animation: diff-flash 1.6s ease-out; }
 @keyframes diff-flash { 0% { background: #ffe58a; } 100% { background: transparent; } }
 #preview-review .pr-unexp[hidden] { display: none; }

@@ -1,0 +1,9 @@
+id = "tex-source-open"
+name = "TeX source open"
+version = "0.4.1"
+contract = "1.22"
+entry = "init.js"
+description = "Opens the LaTeX source of a word Ctrl-clicked in a paper's live HTML preview, at its line, in a terminal editor of the session (or its file view)."
+license = "Apache-2.0"
+# terminal: show the new terminal tab; server-write: start it on the server (POST session terminal).
+capabilities = ["terminal", "server-write"]

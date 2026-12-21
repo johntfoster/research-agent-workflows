@@ -72,6 +72,25 @@ class PreviewTests(unittest.TestCase):
         rows = (self.root / ".agent-runtime" / "preview" / "questions.jsonl").read_text().splitlines()
         self.assertEqual(json.loads(rows[0])["status"], "new")
 
+    def test_ctrl_click_locates_the_word_or_label_and_writes_an_open_request(self):
+        self.env["PREVIEW_EDITOR"] = "myed"
+        out = self.py(
+            f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import watch, json;"
+            "d = watch.ROOT / '.agent-runtime' / 'preview';"
+            "a = watch.record_open(d, {'before': 'is quadratic in the', 'word': 'stretch', 'after': ', with stiffness k fixed'});"
+            "b = watch.record_open(d, {'before': 'The stored elastic', 'word': 'energy', 'after': 'of the spring is'});"
+            "c = watch.record_open(d, {'label': 'eq:energy', 'word': 'ignored'});"
+            "e = watch.record_open(d, {'before': 'nothing like', 'word': 'this', 'after': 'appears anywhere here'});"
+            "print(json.dumps([a, b, c, e, json.loads(watch.open_request_file(d).read_text())]))")
+        a, b, c, e, written = json.loads(out)
+        self.assertEqual((a["file"], a["line"], a["exact"]), ("sec.tex", 3, True))   # the clicked word's own line
+        self.assertEqual((a["open_in"], a["argv"], a["command"]), ("terminal", ["myed", "+3", "sec.tex"], "myed +3 sec.tex"))
+        self.assertEqual((b["file"], b["line"]), ("sec.tex", 2))                     # not the comment on line 1
+        self.assertEqual((c["file"], c["line"], c["by"]), ("sec.tex", 4, "label"))
+        self.assertFalse(e["located"])
+        self.assertEqual(written["id"], c["id"])          # an unlocated click leaves the last request alone
+        self.assertNotIn("tex-source-open", json.dumps(written))
+
     def write_inbox(self, *rows):
         d = self.root / ".agent-runtime" / "preview"
         d.mkdir(parents=True, exist_ok=True)
@@ -234,6 +253,13 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(stub.violations, [])
         sent = [r for r in stub.requests if r[1].endswith("/prompt")][0][3]
         self.assertIn("```tex\nThe stored elastic energy of the spring is quadratic", sent["text"])
+        req = urllib.request.Request(url + "/__open", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"before": "in the", "word": "stretch",
+                                                      "after": "with stiffness"}).encode())
+        o = json.load(urllib.request.urlopen(req, timeout=5))
+        self.assertEqual((o["file"], o["line"]), ("sec.tex", 3))
+        self.assertEqual(json.loads((out / "open-request.json").read_text())["id"], o["id"])
+        self.assertIn('fetch("/__open"', urllib.request.urlopen(url + "/__preview/preview.js", timeout=5).read().decode())
         req = urllib.request.Request(url + "/__rebuild", method="POST", data=b"")
         self.assertTrue(json.load(urllib.request.urlopen(req, timeout=5))["queued"])
 

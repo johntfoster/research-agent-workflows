@@ -11,13 +11,16 @@ Steps (every file is written under the preview directory; the paper is never tou
   2. diff     latexdiff -t CFONT --math-markup=whole --disable-citation-markup, \\label
               kept out of the safe commands; on failure, coarser tiers (math-markup
               coarse, then off, then a paragraph-level diff written here) so a page is
-              always produced
+              always produced. A deleted/added display pair holding the same formula
+              collapses to the current display; when it only gained numbers it sits
+              between \\DIFnumbegin{rows} and \\DIFnumend, which mark those numbers alone
   3. shadow   a shadow paper root (DIR/root) whose main file inputs the diff body, so
               render_manuscript.py renders it through the same tex4ht pipeline. \\DIFadd,
               \\DIFdel and the DIF*begin/end markers become <span class="diffadd|diffdel">
               and empty marker spans; preview.js colours whole changed blocks between
               markers (math included)
-  4. pdf      optional (--pdf): typeset the marked copy for download as diff.pdf
+  4. pdf      optional (--pdf): typeset the marked copy for download as diff.pdf, in the
+              preview's style (PDF_DIF: blue underline, red strike-through)
 
 Ask in the marked view never points at the diff: the server locates questions in the
 clean sources (watch.py), and the page drops deleted text from the selection.
@@ -62,6 +65,40 @@ HTML_DIF = r"""
 \renewcommand{\DIFdelbeginFL}{\DIFdelbegin}\renewcommand{\DIFdelendFL}{\DIFdelend}
 \providecommand{\DIFmodbegin}{}\providecommand{\DIFmodend}{}
 \providecommand{\DIFaddtex}[1]{#1}\providecommand{\DIFdeltex}[1]{#1}
+\providecommand{\DIFnumbegin}[1]{}\providecommand{\DIFnumend}{}\providecommand{\DIFnumrow}{}
+\renewcommand{\DIFnumbegin}[1]{\HCode{<span class="difmark" data-dif="num-begin" data-rows="#1"></span>}}
+\renewcommand{\DIFnumend}{\HCode{<span class="difmark" data-dif="num-end"></span>}}
+\renewcommand{\DIFnumrow}{}
+\makeatother
+"""
+
+# The marked PDF in the preview's style: added text blue and underlined, deleted text red and
+# struck through, changed formulas coloured whole, and a display that only gained its number
+# keeps its formula plain with the number alone marked as added (inserted before \begin{document}).
+PDF_DIF = r"""
+%DIF preview marking (review_diff.py)
+\definecolor{DIFaddcolor}{rgb}{0.122,0.373,0.749}
+\definecolor{DIFdelcolor}{rgb}{0.753,0.149,0.176}
+\makeatletter
+% lua-ul rules any content (citations, references, inline math) without parsing it; ulem
+% cannot, so other engines get the colours alone.
+\ifdefined\directlua\IfFileExists{lua-ul.sty}{\RequirePackage{lua-ul}}{}\fi
+\ifdefined\underLine
+  \let\DIF@under\underLine\let\DIF@strike\strikeThrough
+\else
+  \let\DIF@under\@firstofone\let\DIF@strike\@firstofone
+\fi
+\DeclareRobustCommand{\DIFaddtex}[1]{{\protect\color{DIFaddcolor}\ifmmode
+  \expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi{#1}{\DIF@under{#1}}}}
+\DeclareRobustCommand{\DIFdeltex}[1]{{\protect\color{DIFdelcolor}\ifmmode
+  \expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi{#1}{\DIF@strike{#1}}}}
+\providecommand{\DIFnumbegin}[1]{}\providecommand{\DIFnumend}{}\providecommand{\DIFnumrow}{}
+\newif\ifDIF@numrow
+\renewcommand{\DIFnumrow}{\global\DIF@numrowtrue}
+\renewcommand{\DIFnumbegin}[1]{\begingroup\global\DIF@numrowfalse\let\DIF@tagform\tagform@
+  \def\tagform@##1{\ifDIF@numrow\global\DIF@numrowfalse\maketag@@@{\color{DIFaddcolor}%
+    \DIF@under{(\ignorespaces##1\unskip\@@italiccorr)}}\else\DIF@tagform{##1}\fi}}
+\renewcommand{\DIFnumend}{\endgroup\global\DIF@numrowfalse\ignorespaces}
 \makeatother
 """
 
@@ -70,7 +107,7 @@ MATHJAX_DIF = {   # colour comes from the page (preview.css), which marks whole 
     "DIFadd": ["{#1}", 1], "DIFdel": ["{#1}", 1], "DIFaddFL": ["{#1}", 1], "DIFdelFL": ["{#1}", 1],
     "DIFaddbegin": "", "DIFaddend": "", "DIFdelbegin": "", "DIFdelend": "",
     "DIFaddbeginFL": "", "DIFaddendFL": "", "DIFdelbeginFL": "", "DIFdelendFL": "",
-    "DIFmodbegin": "", "DIFmodend": "",
+    "DIFmodbegin": "", "DIFmodend": "", "DIFnumbegin": ["", 1], "DIFnumend": "", "DIFnumrow": "",
 }
 
 TIERS = [
@@ -184,7 +221,155 @@ def paragraph_diff(old: str, new: str) -> str:
 
 def count_changes(body: str) -> dict:
     return {"added": len(re.findall(r"\\DIFaddbegin\b", body)),
-            "deleted": len(re.findall(r"\\DIFdelbegin\b", body))}
+            "deleted": len(re.findall(r"\\DIFdelbegin\b", body)),
+            "numbered": len(re.findall(r"\\DIFnumbegin\b", body))}
+
+
+# ---------------------------------------------------------------- displays that only gained a number
+#
+# latexdiff marks a display whose environment or label changed as a whole deletion plus a
+# whole addition, so an unnumbered display that only gained its number appears twice, once
+# red and once blue. When the two versions hold the same formula, keep only the current one:
+# plain when the old version was numbered too (a label change is invisible), else between
+# \DIFnumbegin and \DIFnumend, which mark its number alone as added.
+
+DISPLAY_ENVS = r"equation|align|gather|multline|flalign|alignat|eqnarray|displaymath"
+DISPLAY = re.compile(r"\\begin\{(" + DISPLAY_ENVS + r")(\*?)\}(.*?)\\end\{\1\2\}"
+                     r"|(?<!\\)\\\[(.*?)(?<!\\)\\\]", re.S)       # \[ … \], not a row break \\[2pt]
+NUMBER_PAIR = re.compile(r"\\DIFdelbegin\b(?P<old>(?:(?!\\DIFdel(?:begin|end)\b).)*)\\DIFdelend\b\s*"
+                         r"\\DIFaddbegin\b(?P<new>(?:(?!\\DIFadd(?:begin|end)\b).)*)\\DIFaddend\b[ \t]*",
+                         re.S)
+
+
+def unwrap(tex: str, cmds: tuple[str, ...]) -> str:
+    """Replace each \\cmd{arg} (cmd in cmds) by its argument, matching braces."""
+    pat = re.compile(r"\\(?:" + "|".join(cmds) + r")\s*\{")
+    out, pos = [], 0
+    while (m := pat.search(tex, pos)):
+        depth, i = 1, m.end()
+        while i < len(tex) and depth:
+            c = tex[i]
+            if c == "\\":
+                i += 2
+                continue
+            depth += (c == "{") - (c == "}")
+            i += 1
+        if depth:                       # unbalanced: leave the rest untouched
+            break
+        out.append(tex[pos:m.start()] + unwrap(tex[m.end():i - 1], cmds))
+        pos = i
+    return "".join(out) + tex[pos:]
+
+
+def formula_key(tex: str) -> str:
+    """The formula of a display: no labels, number switches, diff commands, comments or spaces."""
+    tex = re.sub(r"%[^\n]*", "", tex)
+    tex = unwrap(tex, ("DIFadd", "DIFdel", "DIFaddFL", "DIFdelFL"))
+    tex = re.sub(r"\\label\s*\{[^}]*\}|\\(?:notag|nonumber)\b|\\DIF\w+", "", tex)
+    tex = re.sub(r"\\begin\{(?:" + DISPLAY_ENVS + r")\*?\}|\\end\{(?:" + DISPLAY_ENVS + r")\*?\}"
+                 r"|\\\[|\\\]", "", tex)
+    # latexdiff braces one-token fraction arguments (\frac13 becomes \frac{1}{3})
+    tex = re.sub(r"\\([dt]?frac)\s*(?:\{([^{}]*)\}|(\w))\s*(?:\{([^{}]*)\}|(\w))",
+                 lambda m: "\\%s{%s}{%s}" % (m[1], m[2] if m[2] is not None else m[3],
+                                             m[4] if m[4] is not None else m[5]), tex)
+    return re.sub(r"\s+", "", tex)
+
+
+TAG = re.compile(r"\\tag\*?\s*\{")
+NOTAG = re.compile(r"\\(?:notag|nonumber)\b")
+
+
+def split_rows(body: str) -> list[list[str]]:
+    """The rows of a display body as [text, separator] pairs (separator "\\\\" or ""), so that
+    joining them gives the body back; row breaks inside nested environments or braces stay put."""
+    depth, rows = 0, [["", ""]]
+    for tok in re.split(r"(\\begin\{[^}]*\}|\\end\{[^}]*\}|\\\\|\\[{}]|[{}])", body):
+        if tok.startswith("\\begin") or tok == "{":
+            depth += 1
+        elif tok.startswith("\\end") or tok == "}":
+            depth -= 1
+        elif tok == "\\\\" and depth == 0:
+            rows[-1][1] = tok
+            rows.append(["", ""])
+            continue
+        rows[-1][0] += tok
+    if len(rows) > 1 and not re.sub(r"%[^\n]*", "", rows[-1][0]).strip():
+        rows[-2][0] += rows[-2][1] + rows[-1][0]      # a trailing \\ starts no row
+        rows[-2][1] = ""
+        rows.pop()
+    return rows
+
+
+def row_numbers(env: str, star: str, body: str) -> list[bool]:
+    """Whether each row of a display prints an equation number."""
+    rows = [r for r, _ in split_rows(body)]
+    if star or env == "displaymath" or not env:
+        return [bool(TAG.search(r)) for r in rows]
+    if env in ("equation", "multline"):        # one number, on the last line
+        one = bool(TAG.search(body)) or not NOTAG.search(body)
+        return [False] * (len(rows) - 1) + [one]
+    return [bool(TAG.search(r)) or not NOTAG.search(r) for r in rows]
+
+
+def display_parts(m: re.Match) -> tuple[str, str, str]:
+    return (m.group(1), m.group(2), m.group(3)) if m.group(1) else ("", "", m.group(4))
+
+
+def only_display(tex: str):
+    """The single display making up `tex` (diff commands aside), or None."""
+    return DISPLAY.fullmatch(re.sub(r"%[^\n]*", "", tex).strip())
+
+
+def old_numbering(old_tex: str) -> dict[str, list[bool]]:
+    """Which rows of each baseline formula print a number (keyed by formula_key)."""
+    found: dict[str, list[bool]] = {}
+    for m in DISPLAY.finditer(old_tex):
+        env, star, body = display_parts(m)
+        found.setdefault(formula_key(body), row_numbers(env, star, body))
+    return found
+
+
+def collapse_number_only(diff: str, old_tex: str) -> tuple[str, int, int]:
+    """Collapse deleted/added display pairs that differ only in numbering or labels.
+
+    A row that gained a number gets \\DIFnumrow (the PDF marks its tag) and its index goes
+    to \\DIFnumbegin{rows} (the HTML preview marks those tags). Returns the diff, the number
+    of displays marked as newly numbered and the number of label-only pairs made plain."""
+    old_nums = old_numbering(old_tex)
+    numbered = relabelled = 0
+
+    def repl(m: re.Match) -> str:
+        nonlocal numbered, relabelled
+        key = formula_key(m.group("old"))
+        if (not key or key != formula_key(m.group("new")) or key not in old_nums
+                or not only_display(m.group("old")) or not only_display(m.group("new"))):
+            return m.group(0)
+        new = unwrap(m.group("new"), ("DIFadd", "DIFaddFL"))
+        new = re.sub(r"%DIFAUXCMD|\\DIFadd(?:begin|end)(?:FL)?\b ?", "", new).strip()
+        d = DISPLAY.search(new)
+        env, star, body = display_parts(d)
+        now, before = row_numbers(env, star, body), old_nums[key]
+        if len(before) != len(now):
+            before = [any(before) and n for n in now] if any(before) else [False] * len(now)
+        gained = [n and not b for n, b in zip(now, before)]
+        if not any(gained):
+            relabelled += 1
+            return new + " "
+        numbered += 1
+        rows = split_rows(body)
+        for r, g in zip(rows, gained):
+            if g:
+                r[0] += "\\DIFnumrow "
+        body_at = d.start(3) if d.group(1) else d.start(4)
+        new = new[:body_at] + "".join(a + s for a, s in rows) + new[body_at + len(body):]
+        idx = ",".join(str(k + 1) for k, g in enumerate(gained) if g)
+        return "\\DIFnumbegin{" + idx + "}" + new + "\\DIFnumend "
+    out = NUMBER_PAIR.sub(repl, diff)
+    pre, sep, rest = out.partition("\\begin{document}")
+    if sep and "\\DIFnumbegin" not in pre:
+        pre += ("\\providecommand{\\DIFnumbegin}[1]{}\\providecommand{\\DIFnumend}{}"
+                "\\providecommand{\\DIFnumrow}{}%DIF PREAMBLE\n")
+    return pre + sep + rest, numbered, relabelled
 
 
 # ---------------------------------------------------------------- shadow root
@@ -281,7 +466,12 @@ def build_pdf(shadow: Path, diff_tex: str, out: Path) -> str:
     """Typeset the marked copy (latexdiff's own colours); returns an error or ''."""
     main_rel = Path(CONFIG["main_tex"])
     work = shadow / main_rel.parent / "review-diff-full.tex"
-    work.write_text(diff_tex)
+    # A deleted display keeps no label (as in the HTML view): the label belongs to the current
+    # version, and amsmath rejects a second \label in a deleted align* row.
+    diff_tex = re.sub(r"\\DIFdelbegin\b.*?\\DIFdelend\b",
+                      lambda m: re.sub(r"\\label\s*\{[^}]*\}", "", m.group(0)), diff_tex, flags=re.S)
+    pre, sep, rest = diff_tex.partition("\\begin{document}")
+    work.write_text(pre + PDF_DIF + sep + rest if sep else diff_tex)
     engine = CONFIG.get("pdf_engine", "lualatex")
     bdir = shadow / ".pdfbuild"
     bdir.mkdir(exist_ok=True)
@@ -309,7 +499,7 @@ def build_pdf(shadow: Path, diff_tex: str, out: Path) -> str:
 
 SCHEMA = "preview-review-annotations/1"
 TOKEN = re.compile(r'<h3\b|<h4\b|<span class="lbl" id="([^"]+)"|<div class="eqblock"( id="([^"]+)")?|</div>'
-                   r'|<span class="difmark" data-dif="(add|del)-(begin|end)"></span>')
+                   r'|<span class="difmark" data-dif="(add|del|num)-(begin|end)"(?: data-rows="[^"]*")?></span>')
 
 
 def number_hunks(body: str) -> tuple[str, list[dict]]:
@@ -370,15 +560,15 @@ def number_hunks(body: str) -> tuple[str, list[dict]]:
         h.pop("start", None)
         h.pop("end", None)
         h["text"] = ""
-    marks = list(re.finditer(r'data-dif="(add|del)-(begin|end)" data-hunk="(\d+)"', "".join(out)))
+    marks = list(re.finditer(r'data-dif="(add|del|num)-(begin|end)"(?: data-rows="[^"]*")? data-hunk="(\d+)"', "".join(out)))
     joined = "".join(out)
     starts = {}
     for mk in marks:
         n = int(mk.group(3))
         if mk.group(2) == "begin":
-            starts[n] = mk.end()
+            starts[n] = joined.index(">", mk.end()) + 1          # after the begin marker's tag
         elif n in starts:
-            t = re.sub(r"<[^>]+>", " ", joined[starts[n]:mk.start()])
+            t = re.sub(r"<[^>]+>", " ", joined[starts[n]:joined.rfind("<", 0, mk.start())])
             hunks[n]["text"] = re.sub(r"\s+", " ", html_unescape(t)).strip()
     # A deleted display directly before its new version shares the new version's equation.
     for a, b in zip(hunks, hunks[1:]):
@@ -437,13 +627,57 @@ def resolve(hunks: list[dict], sidecar: dict) -> dict:
             "unexplained": sum(not r["explained"] for r in out)}
 
 
+def coverage(hunks: list[dict], sidecar: dict, res: dict) -> dict:
+    """How well the sidecar explains the changes: the unexplained ones with their text, entries
+    that match nothing (stale), text entries that match many changes (too broad: matching
+    ignores case, so a snippet such as "\\(H\\)" also hits every "\\(h\\)"), and changes per point."""
+    entries = [e for e in sidecar.get("entries", []) if isinstance(e, dict)]
+    unexplained = [{"n": h["n"], "kind": h["kind"], "context": r["context"], "text": h["text"][:200]}
+                   for h, r in zip(hunks, res["hunks"]) if not r["explained"]]
+    unused, broad = [], []
+    for e in entries:
+        if e.get("text"):
+            hits = sum(norm(e["text"]) in norm(h["text"]) for h in hunks)
+            if hits > 3:
+                broad.append({"text": e["text"], "changes": hits})
+        else:
+            hits = sum(e.get("label") in (h["eq"], h["sub"], h["sec"]) for h in hunks)
+        if not hits:
+            unused.append(e.get("text") or e.get("label") or "")
+    per_point: dict[str, int] = {}
+    for r in res["hunks"]:
+        for p in r["points"]:
+            per_point[p] = per_point.get(p, 0) + 1
+    return {"changes": len(hunks), "unexplained": unexplained, "unused_entries": unused,
+            "broad_text_entries": broad,
+            "per_point": {pid: per_point.get(pid, 0) for pid in res["points"]}}
+
+
+def format_coverage(cov: dict) -> str:
+    lines = [f"{cov['changes']} changes, {len(cov['unexplained'])} unexplained"]
+    for u in cov["unexplained"]:
+        lines.append(f"  unexplained #{u['n']} {u['kind']} {' < '.join(u['context']) or '(no section)'}: "
+                     f"{u['text'][:100] or '(empty marker)'}")
+    lines += [f"  stale entry (matches nothing): {k}" for k in cov["unused_entries"]]
+    lines += [f"  broad text entry ({b['changes']} changes): {b['text']}" for b in cov["broad_text_entries"]]
+    silent = [p for p, n in cov["per_point"].items() if not n]
+    if silent:
+        lines.append("  points explaining no change: " + ", ".join(silent))
+    return "\n".join(lines)
+
+
 def draft_sidecar(matrix: dict, letter: str = "") -> dict:
-    """A first sidecar from a response matrix: points with id, concern, response and labels."""
+    """A first sidecar from a response matrix: points with id, concern, response and labels.
+
+    "B4" is Reviewer B, point 4; any other id keeps its reviewer letter ("B-edit-1" is
+    Reviewer B, unnumbered) or its own name ("Editor")."""
     pts = []
     for p in matrix.get("points", []):
         pid = str(p.get("id", ""))
-        m = re.match(r"([A-Za-z]+)\s*(\d+)", pid)
-        pts.append({"id": pid, "reviewer": f"Reviewer {m.group(1)}" if m else "",
+        m = re.fullmatch(r"([A-Za-z]+)\s*(\d+)", pid)
+        who = re.match(r"[A-Za-z]+", pid)
+        name = who.group(0) if who else ""
+        pts.append({"id": pid, "reviewer": f"Reviewer {name}" if len(name) == 1 else name,
                     "point": int(m.group(2)) if m else None,
                     "request": p.get("concern", ""), "response": p.get("response", ""),
                     "labels": labels_of(p)})
@@ -475,6 +709,9 @@ def run(baseline: str, out: Path, want_pdf: bool = False, log=print, annotations
         try:
             diff = latexdiff(work / "old.tex", work / "new.tex", extra) if extra is not None \
                 else paragraph_diff(old, new)
+            if extra is not None:
+                (work / "diff-raw.tex").write_text(diff)
+                diff, _, _ = collapse_number_only(diff, old)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             tried.append(f"{name}: {exc}")
             continue
@@ -499,10 +736,13 @@ def run(baseline: str, out: Path, want_pdf: bool = False, log=print, annotations
     # Explanations stay outside manuscript/ (which becomes the marked site): watch.py serves
     # them from here to the local preview only.
     (out / "annotations.json").unlink(missing_ok=True)
+    (out / "coverage.json").unlink(missing_ok=True)
     if annotations:
         try:
-            res = resolve(hunks, load_sidecar(annotations))
+            side = load_sidecar(annotations)
+            res = resolve(hunks, side)
             (out / "annotations.json").write_text(json.dumps(res, indent=1) + "\n")
+            (out / "coverage.json").write_text(json.dumps(coverage(hunks, side, res), indent=1) + "\n")
         except (OSError, ValueError, RuntimeError) as exc:
             tried.append(f"annotations: {exc}")
     _, body = split_doc(diff)
@@ -538,7 +778,17 @@ def main() -> int:
                     help="write a first --annotations sidecar from a response matrix, then exit")
     ap.add_argument("--letter", default="", help="with --draft-from: the response letter to link")
     ap.add_argument("--force", action="store_true", help="with --draft-from: overwrite the sidecar")
+    ap.add_argument("--report", action="store_true",
+                    help="print the sidecar's coverage (unexplained changes, stale or broad entries); "
+                         "with --output alone, report the last build there (e.g. .agent-runtime/preview/marked)")
     args = ap.parse_args()
+    if args.report and args.output and not args.baseline:
+        cov = Path(args.output) / "coverage.json"
+        if not cov.is_file():
+            print(f"{cov} not found: build with --annotations first", file=sys.stderr)
+            return 1
+        print(format_coverage(json.loads(cov.read_text())))
+        return 0
     if not args.draft_from and not (args.baseline and args.output):
         ap.error("--baseline and --output are required")
     if args.draft_from:
@@ -559,6 +809,9 @@ def main() -> int:
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         return 1
+    cov = Path(args.output) / "coverage.json"
+    if args.report and cov.is_file():
+        print(format_coverage(json.loads(cov.read_text())))
     return 0
 
 
