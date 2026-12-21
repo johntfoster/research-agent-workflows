@@ -1,12 +1,13 @@
 from pathlib import Path
 import json
 import re
+import subprocess
 import unittest
 import yaml
 CORE=Path(__file__).resolve().parents[1]
 class CatalogTests(unittest.TestCase):
- def test_all_42_skills_have_discoverable_frontmatter(self):
-  files=list((CORE/'skills').glob('*/SKILL.md'));self.assertEqual(len(files),42)
+ def test_all_43_skills_have_discoverable_frontmatter(self):
+  files=list((CORE/'skills').glob('*/SKILL.md'));self.assertEqual(len(files),43)
   for p in files:
    fm=yaml.safe_load(p.read_text().split('---',2)[1]);self.assertEqual(fm['name'],p.parent.name);self.assertTrue(fm['description'])
  def test_commit_skills_do_not_request_session_content(self):
@@ -26,6 +27,9 @@ class CatalogTests(unittest.TestCase):
   m=json.loads((CORE/'agent-profile.json').read_text())
   for r in m['routes']:
    for n in r['skills']:self.assertTrue((CORE/'skills'/n/'SKILL.md').is_file())
+ def test_slurm_route(self):
+  result = subprocess.check_output([str(CORE / "tools/agentctl"), "route", "submit a Slurm parameter sweep"], cwd=CORE, text=True)
+  self.assertIn("skills: slurm-compute", result)
  def test_ci_actions_use_immutable_commits(self):
   for p in (CORE/'.github/workflows').glob('*.yml'):
    yaml.load(p.read_text(),Loader=yaml.BaseLoader)

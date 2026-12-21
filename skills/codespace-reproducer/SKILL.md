@@ -9,7 +9,7 @@ description: "Pin and test clean-clone development containers and Codespaces (bu
 
 2. Pin the base/prebuilt image by registry digest and record architecture. Confirm referenced source revisions and toolchain dependencies; a mutable latest tag is not a reproducible pin.
 
-3. Build/start the container from a clean clone with submodules initialized. Run the smallest infrastructure smoke test (`opencode --version`, `sync_agent_workflows.py --check`, the environment's interpreter), then separately authorized scientific tests; manuscript freeze forbids manuscript generation during this goal.
+3. Build/start the container from a clean clone with submodules initialized. Run the smallest infrastructure smoke test (`opencode --version`, `sync_agent_workflows.py --check`, the environment's interpreter), then separately authorized scientific tests; manuscript freeze forbids manuscript generation during this goal. Route intensive local builds or reproduction to `slurm-compute`; do not use hosted service execution as a fallback for a blocked local queue.
 
 4. Test the hosted Codespace only within authorized service access; creating one costs money, so ask first. Collaborators supply their own provider key as a Codespaces secret and run `opencode` (terminal UI) or `opencode serve` on a private forwarded port. Record the created environment identity, image digest, command/results and cleanup; do not claim a local Docker test proves hosted Codespace startup.
 

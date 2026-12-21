@@ -1,3 +1,10 @@
+# v0.16.0 — Schedule intensive research work through Slurm
+
+- Route intensive builds, tests and sweeps to the new `slurm-compute` skill.
+- Add a standard-library helper for native submission and staged x86 runs,
+  with dependent result collection, run manifests and checksum-gated cleanup.
+- Document host configuration and support optional project compute settings.
+
 # v0.15.2 — keep the registry's model attribution
 
 - `tools/ai_disclosure.py`: a model already recorded under any tool in

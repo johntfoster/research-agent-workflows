@@ -1,0 +1,5 @@
+{
+  "scratch_root": "/example/shared-scratch",
+  "local_partition": "local-cpu",
+  "x86_partition": "shared-x86"
+}

@@ -38,6 +38,8 @@ extra edits, reviews, simulations, or permission requests. Read the named
 - Repeated review rounds or fixes that introduce replacement findings:
   `review-cycle-convergence-controller`, alongside the local acceptance rule.
 
+- Intensive builds, sweeps, numerical tests and remote compute: `slurm-compute`.
+
 ## Figures
 
 Draw every plot with matplotlib and export it to PGF with

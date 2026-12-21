@@ -17,7 +17,7 @@ def create(dest, project_id, repository, revision, title):
     if not repository.startswith('https://github.com/'):raise ValueError('HTTPS GitHub repository required')
     dest.mkdir(parents=True)
     subprocess.run(['git','init','-q','-b','main',str(dest)],check=True)
-    (dest/'AGENTS.md').write_text('# Paper authority\n\nThis independent paper owns its scientific authority. Read the pinned shared\nworkflow and local project manifest. Manuscript creation and edits require an\nexplicit task. Preserve manuscript freeze and unrelated work.\n')
+    (dest/'AGENTS.md').write_text((Path(__file__).resolve().parents[1]/'templates/AGENTS.md').read_text())
     (dest/'README.md').write_text('# '+title+'\n\nInfrastructure scaffold; manuscript authoring has not started. Initialize\nsubmodules and install tracked hooks before work. No scientific verification is\nclaimed. Fill the authority and publication metadata before conformance checks.\n')
     (dest/'.gitignore').write_text('.agent-runtime/\nbuild/\n__pycache__/\n')
     (dest/'.gitmodules').write_text('[submodule ".agent/shared"]\n\tpath = .agent/shared\n\turl = https://github.com/johntfoster/research-agent-workflows.git\n')

@@ -37,3 +37,7 @@ A repository with its own container (for example a prebuilt numerical image) set
 `"devcontainer": {"managed": false, "reason": "..."}` in `research-project.yml`;
 `install_devcontainer.py` then manages only `.github/workflows/environment.yml`,
 which builds the repository's `.devcontainer` as it is.
+
+The bootstrapper uses `templates/AGENTS.md` for paper authority and compute
+guidance. For optional `research-project.yml` `compute` keys or host settings,
+see `cluster.example.json` and the shared `slurm-compute` skill.

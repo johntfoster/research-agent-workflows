@@ -9,7 +9,7 @@ description: "Maintain and execute distinct implementation, analytical, converge
 
 2. Classify every gate as infrastructure, implementation, analytical, convergence, finite-deformation discrimination, or physical validation. Record equation/reduction, input, reference, tolerance, cost and expected observables.
 
-3. Run the smallest relevant authorized gate with source/toolchain/input revisions, command, exit code and outputs. Separate current evidence from historical records and preserve failed results.
+3. Run the smallest relevant authorized gate with source/toolchain/input revisions, command, exit code and outputs. Separate current evidence from historical records and preserve failed results. Route intensive gates to `slurm-compute`; preserve job IDs and logs.
 
 4. Update status from actual results only. A skipped, prescribed-field, material-only or surrogate run cannot satisfy a coupled gate. Do not tune or weaken required tests to obtain a pass.
 

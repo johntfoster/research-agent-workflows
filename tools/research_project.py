@@ -81,6 +81,9 @@ def validate(m, root=None):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from check_layout import validate_layout
         errors.extend('layout: ' + e for e in validate_layout(m['layout']))
+    if 'compute' in m:
+        from slurm_run import validate_compute
+        errors.extend('compute: ' + e for e in validate_compute(m['compute']))
     if 'devcontainer' in m:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from install_devcontainer import validate_devcontainer

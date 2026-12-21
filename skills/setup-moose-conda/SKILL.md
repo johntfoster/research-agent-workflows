@@ -36,7 +36,8 @@ The runtime directory is ignored by Git. A checkout elsewhere may be linked at
    .agent/shared/skills/setup-moose-conda/scripts/moose_conda_env.sh status
    ```
 
-3. If dependencies are missing, obtain authorization before network access or
+3. Load `slurm-compute` before setup, builds or tests that may exceed its
+   lightweight limits. If dependencies are missing, obtain authorization before network access or
    environment mutation, then run:
 
    ```bash
@@ -50,15 +51,16 @@ The runtime directory is ignored by Git. A checkout elsewhere may be linked at
    .agent/shared/skills/setup-moose-conda/scripts/moose_conda_env.sh verify
    ```
 
-5. Execute builds or tests inside the verified environment:
+5. Execute builds or tests inside the verified environment. Put intensive commands
+   like these in a Slurm job script; only run them directly when lightweight:
 
    ```bash
    .agent/shared/skills/setup-moose-conda/scripts/moose_conda_env.sh run -- make -j1
    .agent/shared/skills/setup-moose-conda/scripts/moose_conda_env.sh run -- python .agent-runtime/moose/python/run_tests -j1
    ```
 
-Use conservative build parallelism until a current memory check supports a
-higher value. Treat a missing checkout separately from a missing environment;
+Size build parallelism to the Slurm allocation and memory budget, not to
+visible cores or free memory. Treat a missing checkout separately from a missing environment;
 do not clone or replace either silently.
 
 ## Reporting

@@ -16,6 +16,15 @@
     "next_milestone"
   ],
   "properties": {
+    "compute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scratch_root": {"type": "string", "pattern": "^/[^\\r\\n\\u0000]*$"},
+        "local_partition": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "x86_partition": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"}
+      }
+    },
     "schema_version": {
       "type": "integer",
       "const": 1

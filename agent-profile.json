@@ -5,6 +5,11 @@
   },
   "routes": [
     {
+      "any": ["slurm", "sbatch", "srun", "intensive compute", "parameter sweep"],
+      "skills": ["slurm-compute"],
+      "profiles": []
+    },
+    {
       "any": [
         "scientific authority",
         "superseded formulation",
