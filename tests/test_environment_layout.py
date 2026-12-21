@@ -84,6 +84,43 @@ class InstallTests(unittest.TestCase):
             install_devcontainer.install(root, check=False, force=True)
             self.assertIn("Tested computational environment", (root / WORKFLOW).read_text())
 
+    def test_unmanaged_container_keeps_only_the_workflow_managed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "paper"
+            (root / ".devcontainer").mkdir(parents=True)
+            own = '{"image": "ghcr.io/example/moose:1"}\n'
+            (root / ".devcontainer/devcontainer.json").write_text(own)
+            (root / "research-project.yml").write_text(json.dumps(
+                {"id": "paper", "devcontainer": {"managed": False, "reason": "prebuilt MOOSE image"}}))
+            report = install_devcontainer.install(root, check=True, force=False)
+            self.assertEqual(report["missing"], [WORKFLOW])
+            self.assertEqual(report["differs"], [])
+            created = install_devcontainer.install(root, check=False, force=True)["created"]
+            self.assertEqual(created, [WORKFLOW])
+            self.assertEqual((root / ".devcontainer/devcontainer.json").read_text(), own)
+            for absent in (".devcontainer/Dockerfile", "scripts/setup-env.sh", "environment.yml"):
+                self.assertFalse((root / absent).exists(), absent)
+            (root / WORKFLOW).write_text("name: edited\n")
+            self.assertEqual(install_devcontainer.install(root, check=True, force=False)["differs"], [WORKFLOW])
+
+    def test_devcontainer_block_is_validated(self):
+        v = install_devcontainer.validate_devcontainer
+        self.assertEqual(v({"managed": False, "reason": "own image"}), [])
+        self.assertEqual(v({"managed": True}), [])
+        self.assertTrue(v({"managed": False}))
+        self.assertTrue(v({"managed": "no", "reason": "x"}))
+        self.assertTrue(v({"managed": False, "reason": "x", "extra": 1}))
+        self.assertTrue(v([]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "research-project.yml").write_text(json.dumps({"id": "p", "devcontainer": {"managed": False}}))
+            with self.assertRaises(ValueError):
+                install_devcontainer.install(root, check=True, force=False)
+        schema = json.loads((CORE / "config/research-project.schema.json").read_text())
+        block = schema["properties"]["devcontainer"]
+        self.assertFalse(block["additionalProperties"])
+        self.assertEqual(block["then"]["required"], ["reason"])
+
     def test_bootstrap_writes_workflow_and_scaffold_conforms(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = bootstrap_project.create(Path(tmp) / "new", "new", "https://github.com/example/new",
