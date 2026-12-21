@@ -202,6 +202,32 @@ class HistoryDerivedDisclosure(unittest.TestCase):
         self.assertIn('OpenAI Codex (GPT-6 Astra) and Claude Code (Claude Opus 5.5)', statement)
         self.assertEqual(ai_disclosure.main(['--check']), 0)
 
+    def test_default_wording_is_single_author(self):
+        self.assertEqual(ai_disclosure.main([]), 0)
+        statement = (self.root / 'provenance' / 'ai_use_statement.tex').read_text()
+        self.assertIn(', the author used ', statement)
+        self.assertIn('Every accepted change was reviewed by the author;', statement)
+
+    def test_plural_authors_and_custom_responsibility(self):
+        reg = self.registry()
+        reg['wording'] = {'authors': 'plural',
+                          'responsibility': 'The authors retain responsibility for final review; '
+                                            'automated validation does not substitute for author approval.'}
+        (self.root / 'provenance' / 'ai-use.yml').write_text(json.dumps(reg, indent=2) + '\n')
+        self.assertEqual(ai_disclosure.main([]), 0)
+        tex = (self.root / 'provenance' / 'ai_use_statement.tex').read_text()
+        md = (self.root / 'provenance' / 'AI_USE.md').read_text()
+        self.assertIn(', the authors used ', tex)
+        self.assertIn('does not substitute for author approval.', tex)
+        self.assertNotIn('Every accepted change was reviewed', tex)
+        self.assertIn('- The authors retain responsibility for the work.', md)
+        reg['wording'] = {'authors': 'plural'}
+        (self.root / 'provenance' / 'ai-use.yml').write_text(json.dumps(reg, indent=2) + '\n')
+        self.assertEqual(ai_disclosure.main([]), 0)
+        tex = (self.root / 'provenance' / 'ai_use_statement.tex').read_text()
+        self.assertIn('reviewed by the authors;', tex)
+        self.assertIn('The authors take full responsibility', tex)
+
     def test_unmapped_model_is_added_with_its_id(self):
         self.commit('paper.tex', 'New model', 'openai/gpt-7-nova via OpenClaw')
         self.assertEqual(ai_disclosure.main([]), 0)

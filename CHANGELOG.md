@@ -1,3 +1,12 @@
+# v0.15.1 — disclosure wording for co-authored papers
+
+- `tools/ai_disclosure.py`: `provenance/ai-use.yml` may set
+  `wording.authors: "plural"` ("the authors used …", "The authors take full
+  responsibility …") and `wording.responsibility`, which replaces the default
+  sentences after the list of uses with a paper's own text (for example its
+  existing author-approval sentence). Defaults are unchanged.
+- Tests: two new cases in `tests/test_ai_disclosure.py`.
+
 # v0.15.0 — AI-use disclosure derived from the commit history
 
 - Commit process logs use current-task work and repository evidence; the
