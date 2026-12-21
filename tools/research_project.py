@@ -81,6 +81,10 @@ def validate(m, root=None):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from check_layout import validate_layout
         errors.extend('layout: ' + e for e in validate_layout(m['layout']))
+    if 'devcontainer' in m:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from install_devcontainer import validate_devcontainer
+        errors.extend('devcontainer: ' + e for e in validate_devcontainer(m['devcontainer']))
     for category in CATEGORIES:
         if not isinstance(m['verification'].get(category),str):
             errors.append(f'missing separate verification category: {category}')

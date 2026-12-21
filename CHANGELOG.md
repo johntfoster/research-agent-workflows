@@ -30,6 +30,15 @@
   builds the public site with review mode on and checks that no marked
   view, toggle, diff asset or reviewer text appears.
 - Tests: `tests/test_review_diff.py` (13).
+- **Project-owned devcontainer opt-out.** `research-project.yml` accepts
+  `"devcontainer": {"managed": false, "reason": "..."}` (schema-validated; the
+  reason is required, and `research_project.py check` reports a missing one).
+  With it, `install_devcontainer.py` neither writes nor checks the managed
+  `.devcontainer` files or the seeded `scripts/setup-env.sh`/`environment.yml`,
+  but still manages `.github/workflows/environment.yml`, which builds whatever
+  `.devcontainer` the repository has (for example one based on a prebuilt MOOSE
+  image). Before this, `install_devcontainer.py --check` in the environment
+  workflow failed on every project-owned container.
 
 # v0.13.3 — open the preview in the OpenCode desktop app
 

@@ -30,3 +30,8 @@ drift, `--force` refreshes them); `scripts/setup-env.sh`, `environment.yml` and
 `.devcontainer` with the pinned devcontainer CLI and runs the shared checks, the
 layout check (`LAYOUT.md`) and an optional repository-owned `scripts/ci-tests.sh`
 inside the container. It has read-only permissions and publishes nothing.
+
+A repository with its own container (for example a prebuilt numerical image) sets
+`"devcontainer": {"managed": false, "reason": "..."}` in `research-project.yml`;
+`install_devcontainer.py` then manages only `.github/workflows/environment.yml`,
+which builds the repository's `.devcontainer` as it is.

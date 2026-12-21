@@ -40,7 +40,7 @@ Installed by `tools/bootstrap_project.py`, `tools/install_devcontainer.py` or
 |---|---|
 | `.agent` | Pinned shared-workflow submodule (`.agent/shared`). |
 | `agent_local` | Project-specific skills (`agent_local/skills/`). |
-| `.devcontainer` | Template-managed development container (`post-create.local.sh` is the project's own). |
+| `.devcontainer` | Template-managed development container (`post-create.local.sh` is the project's own), or the project's own container when `research-project.yml` sets `"devcontainer": {"managed": false, "reason": ...}`. |
 | `.github` | CI workflows: `environment.yml` (managed), `pages.yml`, project workflows. |
 | `.githooks` | Versioned commit hooks. |
 | `.gitignore`, `.gitattributes`, `.gitmodules` | Git configuration. |

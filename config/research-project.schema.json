@@ -125,6 +125,17 @@
     "reproduction": {
       "type": "object"
     },
+    "devcontainer": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who owns .devcontainer. managed: false keeps the repository's own container; tools/install_devcontainer.py then manages only .github/workflows/environment.yml, which builds that container.",
+      "properties": {
+        "managed": {"type": "boolean", "default": true},
+        "reason": {"type": "string", "minLength": 1}
+      },
+      "if": {"properties": {"managed": {"const": false}}, "required": ["managed"]},
+      "then": {"required": ["reason"]}
+    },
     "layout": {
       "type": "object",
       "additionalProperties": false,

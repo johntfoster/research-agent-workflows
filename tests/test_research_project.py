@@ -35,6 +35,13 @@ class ResearchTests(unittest.TestCase):
  def test_schema_agrees_with_valid_fixture(self):
   import jsonschema
   jsonschema.Draft202012Validator(json.loads((CORE/'config/research-project.schema.json').read_text())).validate(self.manifest)
+ def test_devcontainer_opt_out_needs_a_reason(self):
+  import jsonschema
+  v=jsonschema.Draft202012Validator(json.loads((CORE/'config/research-project.schema.json').read_text()))
+  self.manifest['devcontainer']={'managed':False,'reason':'prebuilt numerical image'}
+  v.validate(self.manifest);self.assertEqual(rp.validate(self.manifest,self.root),[])
+  self.manifest['devcontainer']={'managed':False}
+  self.assertFalse(v.is_valid(self.manifest));self.assertIn('devcontainer: managed: false needs a nonempty reason',rp.validate(self.manifest,self.root))
  def test_paths_cannot_escape(self):
   self.manifest['authority']['manuscript']='../outside.tex';self.assertTrue(rp.validate(self.manifest,self.root))
   with self.assertRaises(ValueError):rp.runtime_output(self.root,'main.tex')
