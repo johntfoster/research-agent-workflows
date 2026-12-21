@@ -56,7 +56,9 @@ build_python() {
       "$MAMBA" env create -y -p "$PREFIX" -f "$ROOT/environment.yml"
     fi
   fi
-  [[ -f "$ROOT/requirements.txt" ]] && "$PREFIX/bin/python" -m pip install -q -r "$ROOT/requirements.txt"
+  if [[ -f "$ROOT/requirements.txt" ]]; then
+    "$PREFIX/bin/python" -m pip install -q -r "$ROOT/requirements.txt"
+  fi
 }
 
 # Store entries live at their final prefixes: Conda and native toolchains may
