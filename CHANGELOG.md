@@ -1,3 +1,11 @@
+# v0.13.2 — environment CI fetches full history
+
+- `templates/workflows/environment.yml` checks out with `fetch-depth: 0`.
+  Provenance and evidence tests read earlier commits (`git show <sha>:path`),
+  which a shallow clone lacks (first seen on locally-conservative-fft-rkpm#1:
+  28 tests errored). Consumers: `install_devcontainer.py --force` after the
+  pin advance.
+
 # v0.13.1 — conformance on pull requests
 
 - `research-conformance.yml` and `core-ci.yml` check out the pull request's head

@@ -27,6 +27,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          # Full history: provenance and evidence checks read earlier commits (git show).
+          fetch-depth: 0
       - name: Make room for the numerical toolchain
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
