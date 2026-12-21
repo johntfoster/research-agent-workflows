@@ -1,4 +1,4 @@
-# Unreleased — AI-use disclosure derived from the commit history
+# v0.15.0 — AI-use disclosure derived from the commit history
 
 - Commit process logs use current-task work and repository evidence; the
   session ledger supplies sanitized model and session attribution only.
