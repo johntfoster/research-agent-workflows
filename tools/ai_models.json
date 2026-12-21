@@ -1,0 +1,50 @@
+{
+  "_comment": "Provider/name mapping for AI-use disclosures. Keys are canonical model ids (no provider prefix, lower case). Add a model here when ai_disclosure.py reports an unmapped id.",
+  "providers": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "openai-codex": "OpenAI",
+    "deepseek": "DeepSeek",
+    "google": "Google",
+    "ollama": "Ollama",
+    "ollama-hamilton": "Ollama",
+    "ollama-krige": "Ollama",
+    "qwen": "Alibaba"
+  },
+  "harnesses": {
+    "claude code": "Claude Code",
+    "claude-code": "Claude Code",
+    "openclaw": "OpenClaw",
+    "opencode": "OpenCode",
+    "codex": "OpenAI Codex",
+    "copilot": "GitHub Copilot"
+  },
+  "harness_providers": {
+    "Claude Code": "Anthropic",
+    "OpenAI Codex": "OpenAI",
+    "GitHub Copilot": "GitHub",
+    "OpenClaw": "OpenClaw",
+    "OpenCode": "OpenCode"
+  },
+  "default_tool": {
+    "Anthropic": "Claude Code",
+    "OpenAI": "OpenAI Codex"
+  },
+  "ignore": ["codex-auto-review"],
+  "models": {
+    "claude-opus-5-5": {"name": "Claude Opus 5.5", "provider": "Anthropic"},
+    "claude-sonnet-5-5": {"name": "Claude Sonnet 5.5", "provider": "Anthropic"},
+    "gpt-5.4": {"name": "GPT-5.4", "provider": "OpenAI"},
+    "gpt-5.5": {"name": "GPT-5.5", "provider": "OpenAI"},
+    "gpt-5.6-sol": {"name": "GPT-5.6 Sol", "provider": "OpenAI"},
+    "gpt-5.6-terra": {"name": "GPT-5.6 Terra", "provider": "OpenAI"},
+    "gpt-5.6-luna": {"name": "GPT-5.6 Luna", "provider": "OpenAI"},
+    "gpt-6-astra": {"name": "GPT-6 Astra", "provider": "OpenAI"},
+    "gpt-6.1-sol": {"name": "GPT-6.1 Sol", "provider": "OpenAI"},
+    "deepseek-v4-flash": {"name": "DeepSeek V4 Flash", "provider": "DeepSeek"},
+    "deepseek-v4-pro": {"name": "DeepSeek V4 Pro", "provider": "DeepSeek"},
+    "qwen3-coder-next:q4_k_m": {"name": "Qwen3-Coder-Next (Q4_K_M)", "provider": "Alibaba"},
+    "qwen3.6:27b": {"name": "Qwen3.6 (27B)", "provider": "Alibaba"},
+    "qwen4:35b-a3b": {"name": "Qwen4 (35B-A3B)", "provider": "Alibaba"}
+  }
+}

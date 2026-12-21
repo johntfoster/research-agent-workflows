@@ -2,3 +2,9 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 python3 .agent/shared/tools/research_project.py freeze
+# Regenerate the AI-use disclosure from the registry and the `AI model(s):`
+# lines in history (plus the pending message when committed through the
+# commit skill's helper). Skipped while the manuscript freeze is on.
+if [ -f provenance/ai-use.yml ]; then
+  python3 .agent/shared/tools/ai_disclosure.py --hook
+fi

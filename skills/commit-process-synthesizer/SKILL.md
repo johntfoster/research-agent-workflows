@@ -9,7 +9,7 @@ description: "Synthesize a six-section sanitized development narrative from repo
 
 2. Build a decision/evidence outline from recoverable visible sessions. Distinguish checks run now from historical reports. Identify unavailable reasoning explicitly; neither a diff nor a ledger hash supplies missing rationale.
 
-3. Write Summary, What changed & why, Alternatives considered, Dead ends & backtracks, Open questions, and Next steps. Include actual AI model(s) and sanitized AI session(s) fields in Summary. Draft the header last.
+3. Write Summary, What changed & why, Alternatives considered, Dead ends & backtracks, Open questions, and Next steps. Include actual AI model(s) and sanitized AI session(s) fields in Summary, starting from `session_ledger.py --since-last-commit --auto --format fields` (models there feed the disclosure's tool list, so name each model by its id). Draft the header last.
 
 4. Run `python3 .agent/shared/tools/validate_process_log.py MESSAGE_FILE`. This checks structure and provenance fields, not whether the narrative is true. Compare each factual claim to the diff or evidence and redact secrets and private transcript content.
 

@@ -34,4 +34,7 @@ if [ -d .githooks ]; then
   done
 fi
 
+# Let the pre-commit disclosure hook see this commit's AI model(s) lines.
+AI_DISCLOSURE_MESSAGE_FILE=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1")
+export AI_DISCLOSURE_MESSAGE_FILE
 git commit --file "$1"

@@ -15,7 +15,21 @@ cannot recover or summarize conversations themselves.
    `git log -1 --format=fuller`. Complete the authorized work and its focused
    checks before committing. Preserve unrelated changes and respect the
    requested commit scope. Never rewrite published history or force-push.
-2. Use the previous commit's timestamp as the history-window boundary. Read
+2. Use the previous commit's timestamp as the history-window boundary. First
+   index the window (metadata only: cwd, timestamps, model and session ids):
+
+   ```sh
+   python3 .agent/shared/tools/session_ledger.py --repo . --since-last-commit \
+     --auto [--alias OLD_REPO_PATH ...] [--remote HOST ...] --format fields \
+     > .agent-runtime/commit/ledger-fields.txt
+   ```
+
+   `--auto` covers Claude Code, Codex, OpenCode and OpenClaw on this machine;
+   `--alias` adds moved or renamed checkout paths (worktrees are found
+   automatically); `--remote` runs the same indexer over SSH on other machines
+   the author named. Use its `AI model(s):` and `AI session(s):` lines in
+   the Summary, adding this session if missing; never drop a model the ledger
+   found. Report limitations it lists (unreachable hosts, unreadable stores). Read
    relevant messages from this conversation and available OpenCode, OpenClaw
    or other session stores. Prefer repository/worktree matches;
    include sessions that began earlier but contain messages in this window.
@@ -51,7 +65,10 @@ From the repository root, run:
 
 The helper validates the narrative and staged whitespace before committing,
 installs the paper's tracked hooks when present, and invokes ordinary
-`git commit --file`. Paper-local hooks may also update disclosure files.
+`git commit --file`. It exports the message path, so the pre-commit hook's
+`ai_disclosure.py --hook` reads this commit's `AI model(s):` line and adds any
+new model to `provenance/ai-use.yml` and the generated statement in the same
+commit. Paper-local hooks may also update disclosure files.
 
 Never use `--no-verify`, disable hooks, or fall through to a commit after a
 failed check. Resolve a failure within the authorized scope and rerun; explain

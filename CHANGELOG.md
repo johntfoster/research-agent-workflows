@@ -1,3 +1,34 @@
+# Unreleased — AI-use disclosure derived from the commit history
+
+- `tools/session_ledger.py`: metadata-only adapters for Claude Code
+  (`~/.claude/projects`), Codex (`~/.codex/sessions`), OpenCode
+  (`opencode.db` read-only, legacy `storage/session`, or the running server
+  via `opencode_api.py`) and OpenClaw (`openclaw sessions --json`, or legacy
+  session JSONL). Sessions match by working directory against the repository,
+  its Git worktrees and `--alias` paths (moved checkouts). `--auto` scans this
+  machine's default stores, `--remote HOST` runs the same indexer over SSH and
+  merges its metadata, `--since-last-commit` sets the window, and
+  `--format fields` prints the `AI model(s):`/`AI session(s):` lines. No
+  message text is read into the output. The legacy `--source` scan is kept.
+- New `tools/ai_disclosure.py` (shared form of the per-paper
+  `update_ai_disclosure.py`): the tool/model list comes from the
+  `AI model(s):` lines of manuscript-affecting commits, merged with the
+  registry's historical entries; models seen in history but missing from
+  `provenance/ai-use.yml` are added to it. Names and providers come from
+  the new `tools/ai_models.json` (unmapped ids are added verbatim with a
+  warning). Projects keep paths (`outputs`), wording (`wording.laboratory`)
+  and the generator label in `ai-use.yml`. `--check` fails when the registry
+  or the statement lags the history; `--hook` regenerates and stages them.
+- `templates/hooks/pre-commit` runs `ai_disclosure.py --hook` when
+  `provenance/ai-use.yml` exists (skipped while the manuscript freeze is
+  on); `commit.sh` exports `AI_DISCLOSURE_MESSAGE_FILE` so the pending
+  commit's models are included in that same commit. The environment
+  workflow template runs `ai_disclosure.py --check` in the container.
+- `commit`, `commit-process-synthesizer`, `session-ledger-builder` skills:
+  fill `AI model(s):` and `AI session(s):` from the ledger.
+- Tests: `tests/test_ai_disclosure.py` (adapter fixtures, remote mode,
+  history-derived list, check mode, pre-commit hook).
+
 # v0.14.1 — Site workflow can build the manuscript PDF
 
 - `research-site.yml` gains an opt-in `build-pdf` input (default `false`;

@@ -47,7 +47,9 @@ jobs:
             python3 .agent/shared/tools/sync_agent_workflows.py --check
             python3 .agent/shared/tools/install_devcontainer.py --check
             python3 .agent/shared/tools/agentctl check
-            python3 .agent/shared/tools/agentctl layout --check'
+            python3 .agent/shared/tools/agentctl layout --check
+            # The AI-use statement must not lag the AI model(s) lines in history.
+            if [ -f provenance/ai-use.yml ]; then python3 .agent/shared/tools/ai_disclosure.py --check; fi'
       - name: Project tests (scripts/ci-tests.sh, if present)
         run: |
           if [ -f scripts/ci-tests.sh ]; then
