@@ -9,6 +9,19 @@ class CatalogTests(unittest.TestCase):
   files=list((CORE/'skills').glob('*/SKILL.md'));self.assertEqual(len(files),42)
   for p in files:
    fm=yaml.safe_load(p.read_text().split('---',2)[1]);self.assertEqual(fm['name'],p.parent.name);self.assertTrue(fm['description'])
+ def test_commit_skills_do_not_request_session_content(self):
+  blocked = re.compile(
+   r"\b(?:transcripts?|conversations?|messages? from|visible messages|"
+   r"development chats|chat history|cross-session development narrative|"
+   r"recoverable (?:visible|relevant) sessions|session (?:stores?|tools)|"
+   r"sessions_history|--source)\b", re.IGNORECASE
+  )
+  for skill in ("commit", "commit-process-synthesizer", "session-ledger-builder"):
+   for path in (CORE / "skills" / skill).rglob("*"):
+    if path.is_file() and path.suffix in {".md", ".yaml", ".yml"}:
+     with self.subTest(path=path):
+      self.assertNotRegex(" ".join(path.read_text().split()), blocked)
+
  def test_declared_routes_resolve(self):
   m=json.loads((CORE/'agent-profile.json').read_text())
   for r in m['routes']:

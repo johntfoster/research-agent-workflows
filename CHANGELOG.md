@@ -1,5 +1,7 @@
 # Unreleased — AI-use disclosure derived from the commit history
 
+- Commit process logs use current-task work and repository evidence; the
+  session ledger supplies sanitized model and session attribution only.
 - `tools/session_ledger.py`: metadata-only adapters for Claude Code
   (`~/.claude/projects`), Codex (`~/.codex/sessions`), OpenCode
   (`opencode.db` read-only, legacy `storage/session`, or the running server

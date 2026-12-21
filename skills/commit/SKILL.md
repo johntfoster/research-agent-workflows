@@ -1,13 +1,12 @@
 ---
 name: commit
-description: Create requested Git commits with a sanitized cross-session development narrative and the repository Git hooks, then push them to GitHub and redeploy the paper's companion site. Use for every request to commit, checkpoint, or record changes in Git, including a commit requested alongside other work. Reading existing commits alone does not authorize a new commit.
+description: Create requested Git commits with a sanitized current-task process log and the repository Git hooks, then push them to GitHub and redeploy the paper's companion site. Use for every request to commit, checkpoint, or record changes in Git, including a commit requested alongside other work. Reading existing commits alone does not authorize a new commit.
 ---
 
 # Commit
 
-This is the repository's commit workflow. The agent synthesizes the chat
-history; Git hooks update the AI disclosure and validate the message. Hooks
-cannot recover or summarize conversations themselves.
+Write the process log from your own work on the current task and the
+repository state. Git hooks update the AI disclosure and validate the message.
 
 ## Prepare the change and narrative
 
@@ -15,12 +14,16 @@ cannot recover or summarize conversations themselves.
    `git log -1 --format=fuller`. Complete the authorized work and its focused
    checks before committing. Preserve unrelated changes and respect the
    requested commit scope. Never rewrite published history or force-push.
-2. Use the previous commit's timestamp as the history-window boundary. First
-   index the window (metadata only: cwd, timestamps, model and session ids):
+2. Use the ledger only for attribution. Its metadata index uses the previous
+   commit's timestamp as the window boundary:
+
+   Create the output directory with `mkdir -p .agent-runtime/commit`. Run the
+   following command; add optional `--alias OLD_REPO_PATH` or `--remote HOST`
+   flags before the output redirection as needed:
 
    ```sh
    python3 .agent/shared/tools/session_ledger.py --repo . --since-last-commit \
-     --auto [--alias OLD_REPO_PATH ...] [--remote HOST ...] --format fields \
+     --auto --format fields \
      > .agent-runtime/commit/ledger-fields.txt
    ```
 
@@ -29,17 +32,13 @@ cannot recover or summarize conversations themselves.
    automatically); `--remote` runs the same indexer over SSH on other machines
    the author named. Use its `AI model(s):` and `AI session(s):` lines in
    the Summary, adding this session if missing; never drop a model the ledger
-   found. Report limitations it lists (unreachable hosts, unreadable stores). Read
-   relevant messages from this conversation and available OpenCode, OpenClaw
-   or other session stores. Prefer repository/worktree matches;
-   include sessions that began earlier but contain messages in this window.
-   Deduplicate inherited transcripts. Use available remote-session access only
-   within existing authorization. Do not inspect credential stores.
-3. Synthesize decisions, reasons, alternatives, failed approaches, and remaining
-   work from all recoverable relevant sessions. Distinguish prior verification
-   records from checks run now. Describe carried-over work using its diff and
-   evidence. Explicitly identify unavailable histories rather than inventing
-   them. Keep raw extracts under `.agent-runtime/commit/` and out of Git.
+   found. Use only these fields as cross-session input; report ledger coverage
+   limitations separately. Do not inspect credential stores.
+3. Record what you changed and why, alternatives considered, dead ends, open
+   questions, and next steps from your work on this task. Check the scoped
+   diff and recent Git log for repository context. Distinguish checks run now
+   from earlier verification recorded in the repository. Describe carried-over
+   changes from repository evidence without inferring undocumented decisions.
 4. Write the message body first, with substantive content under these headings
    in this exact order: `Summary`, `What changed & why`, `Alternatives considered`,
    `Dead ends & backtracks`, `Open questions`, `Next steps`. Then prepend a concise
@@ -47,9 +46,8 @@ cannot recover or summarize conversations themselves.
    `AI model(s):` and `AI session(s):` fields. Record the model names and
    sanitized, non-secret session identifiers for every contributing session;
    do not substitute unknown, unavailable, or placeholder values. Sanitize
-   credentials, personal details, and private conversation content; record
-   technical reasoning, not a transcript. Use repository-relative paths in the
-   narrative.
+   credentials, personal details, and other private information. Use
+   repository-relative paths in the narrative.
 5. Save the exact message in `.agent-runtime/commit/message.txt`. Stage only the
    intended source, instructions, tests, reference data, and publication assets.
    Inspect `git diff --cached`, including newly added files. Keep generated
