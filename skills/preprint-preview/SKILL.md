@@ -38,6 +38,12 @@ it at the start of every session is safe. A new watcher runs detached (it
 outlives the turn), logging to `.agent-runtime/preview/watch.log`. Never start
 `watch.py` in the foreground from an agent: it blocks the turn.
 
+The watcher stops itself once no preview page has been open, in any browser,
+for 15 minutes (`-- --idle-exit MIN`; `0` keeps it running). Every open tab
+holds a live connection, so closing the last tab, or closing the OpenCode
+desktop app, starts the clock; reopening within the grace period finds the
+preview as it was. After it has stopped, start it again as above.
+
 Then open it for the user (next section) or tell them the address.
 
 ## Open it for the user

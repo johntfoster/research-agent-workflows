@@ -201,6 +201,31 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(run("--stop").returncode, 0)
         self.assertEqual(run("--status").returncode, 1)
 
+    def test_server_stops_when_no_page_has_been_open_for_the_grace_period(self):
+        port = free_port()
+        out = self.root / ".agent-runtime" / "preview"
+        p = subprocess.Popen([sys.executable, str(TOOLS / "watch.py"), "--port", str(port),
+                              "--idle-exit", "0.05"],                          # 3 s grace
+                             cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.procs.append(p)
+        url = f"http://127.0.0.1:{port}"
+        for _ in range(50):
+            try:
+                stream = urllib.request.urlopen(url + "/__events", timeout=30)   # an open preview tab
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            self.fail("watcher did not answer")
+        stream.readline()
+        time.sleep(5)                                    # longer than the grace, but a page is open
+        self.assertIsNone(p.poll(), "stopped while a preview page was open")
+        self.assertTrue((out / "url").exists())
+        stream.close()                                   # the tab closes; noticed at the next keep-alive
+        self.assertEqual(p.wait(timeout=40), 0)
+        self.assertIn("no preview page open for 0.05 min: stopping", p.stdout.read())
+        self.assertFalse((out / "url").exists())
+
     def test_hold_expiry_and_request_files(self):
         w = [sys.executable, str(TOOLS / "watch.py")]
         d = self.root / ".agent-runtime" / "preview"

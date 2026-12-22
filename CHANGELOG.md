@@ -1,3 +1,14 @@
+# v0.19.0 — The preview watcher stops when no page is open
+
+- Preview: the watcher stops itself after 15 minutes with no preview page
+  open in any browser (`watch.py --idle-exit MIN`, `0` disables). Open tabs
+  are counted by their `/__events` streams, so closing the last tab or the
+  OpenCode desktop app starts the clock, and reopening within the grace period
+  finds the preview running. A running build finishes first, and the stale
+  `.agent-runtime/preview/url` is removed on exit.
+- Tests: `test_preview.py` checks that the watcher outlives the grace period
+  while a page is open and stops once it closes.
+
 # v0.18.0 — Optional shared environment store; standing paper licenses
 
 - `templates/env/setup-env.sh`: installs from `conda-lock.yml` when present

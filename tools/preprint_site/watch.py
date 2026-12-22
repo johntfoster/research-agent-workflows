@@ -209,6 +209,7 @@ class Builder:
         self.cond = threading.Condition()
         self.lock = threading.Lock()
         self.clients = 0
+        self.last_client = time.monotonic()    # when a preview page last connected or left
         self.requested = threading.Event()
         self.last_duration = 0.0
         self.last_finish = self.last_finish_wall = 0.0
@@ -766,6 +767,7 @@ def make_handler(builder: Builder, out: Path):
             last = None
             with builder.cond:
                 builder.clients += 1
+                builder.last_client = time.monotonic()
             try:
                 while True:
                     with builder.cond:
@@ -783,8 +785,32 @@ def make_handler(builder: Builder, out: Path):
             finally:
                 with builder.cond:
                     builder.clients -= 1
+                    builder.last_client = time.monotonic()
 
     return Handler
+
+
+def idle_exit(builder: Builder, server, minutes: float) -> None:
+    """Stop the server once no preview page has been open for `minutes`.
+
+    Every open page (any browser, including OpenCode's) holds a /__events
+    stream, so `builder.clients` counts open tabs; a closed tab or a closed
+    desktop app drops its stream within one keep-alive (15 s). The grace
+    period covers reloads, Clean/Marked switches and closing the app briefly;
+    the clock also starts at launch, before the first tab opens. A running
+    build is allowed to finish first.
+    """
+    limit = minutes * 60
+    step = min(30.0, max(limit / 4, 0.25))
+    while True:
+        time.sleep(step)
+        with builder.cond:
+            idle = builder.clients == 0 and time.monotonic() - builder.last_client >= limit
+        if idle and not builder.lock.locked() and not builder.marked_lock.locked():
+            print(f"no preview page open for {minutes:g} min: stopping "
+                  f"({dt.datetime.now().isoformat(timespec='seconds')})", flush=True)
+            server.shutdown()
+            return
 
 
 def main() -> int:
@@ -804,6 +830,9 @@ def main() -> int:
                          "duration when that is longer, up to half of --max-wait (default 10)")
     ap.add_argument("--eager", action="store_true",
                     help="rebuild even when no preview page is open")
+    ap.add_argument("--idle-exit", type=float, default=15, metavar="MIN",
+                    help="stop the server after this many minutes with no preview page open in any "
+                         "browser (default 15; 0 keeps it running)")
     ap.add_argument("--baseline", default=None,
                     help="Git ref (commit or tag) to mark changes against: adds the Marked view "
                          "(default research-project.yml review.baseline; '' turns it off)")
@@ -873,10 +902,20 @@ def main() -> int:
     (out / "url").write_text(url + "\n")
     print(f"preview: {url}\n  open it in any browser (remote: ssh -L {port}:127.0.0.1:{port} <host>)\n"
           f"  questions go to the project's OpenCode session; queue: {out / 'questions.jsonl'}", flush=True)
+    if args.idle_exit > 0:
+        print(f"  stops after {args.idle_exit:g} min with no preview page open (--idle-exit)", flush=True)
+        threading.Thread(target=idle_exit, args=(builder, server, args.idle_exit), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        server.server_close()
+        try:                                    # leave no address behind that answers nothing
+            if (out / "url").read_text().strip() == url:
+                (out / "url").unlink()
+        except OSError:
+            pass
     return 0
 
 
