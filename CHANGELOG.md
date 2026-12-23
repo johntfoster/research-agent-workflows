@@ -1,3 +1,14 @@
+# v0.19.1 — Review hovers stay in sync with the response letter
+
+- `review-response-manager` step 8: regenerate the marked-preview hover
+  sidecar whenever the response letter or matrix changes (matrix, then letter
+  PDF, then sidecar, then `watch.py --request`). Hovers carry the matrix's
+  one-line concern summary and the letter's exact response, never the full
+  quoted reviewer comment, and each point links to its own page in the
+  current letter (`anchor: page=N`, read from the compiled PDF). The
+  generator must use the current letter, not a dated draft, fail on a missing
+  heading or a letter older than its matrix, and be verified after each run.
+
 # v0.19.0 — The preview watcher stops when no page is open
 
 - Preview: the watcher stops itself after 15 minutes with no preview page
