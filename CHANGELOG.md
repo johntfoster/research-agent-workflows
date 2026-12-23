@@ -1,3 +1,12 @@
+# v0.19.4 — Remove title-footnote back-links from the rendered manuscript
+
+- Companion site: `render_manuscript.py` also removes a `\thanks` footnote
+  that tex4ht writes as a bare `<p>` inside `<div class="footnotes">`. Its
+  back-link targeted the stripped title block (`#kt-1`), so the site link
+  check failed the Pages build.
+- Test: the render-helper test includes such a footnote and checks that it
+  and its back-link are removed.
+
 # v0.19.3 — Dictation in the preview's Ask box; appendix references
 
 - Preview: the Ask box gains a microphone (Alt+M) that dictates with Hex, the

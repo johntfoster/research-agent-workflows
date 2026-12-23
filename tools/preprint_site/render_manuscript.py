@@ -385,7 +385,9 @@ def postprocess(raw: str, title: str) -> str:
     body = re.sub(r"\\begin \{(" + envs + r")\}.*?\\end \{\1\}", eqblock, body, flags=re.S)
     body = re.sub(r'<p class="(?:cont|noindent|indent)"\s*>\s*</p>', "", body)
     # Title footnotes (\\thanks, author email) belong to the stripped title block.
-    body = re.sub(r'<p class="indent"\s*>\s*<a\s+href="#kt-\d+"[^>]*>.*?</p>', "", body, flags=re.S)
+    # tex4ht writes them as <p class="indent"> or, inside <div class="footnotes">,
+    # as a bare <p>; either way their back-link targets the removed title.
+    body = re.sub(r'<p(?:\s+class="indent")?\s*>\s*<a\s+href="#kt-\d+"[^>]*>.*?</p>', "", body, flags=re.S)
     body = re.sub(r'<div class="footnotes">(?:\s|<p>|</p>|<!--.*?-->)*</div>', "", body)
     body = re.sub(r"\n\s*\n+", "\n", body)
     body = "\n".join(line.rstrip() for line in body.split("\n")).strip() + "\n"

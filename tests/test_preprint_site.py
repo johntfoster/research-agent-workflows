@@ -144,7 +144,8 @@ class PreprintSiteTests(unittest.TestCase):
         code = r'''
 import json, render_manuscript as r
 raw = ('<body><div class="maketitle"><h2>T</h2><div class="author">A</div></div>'
-       '<p>Text \\begin {align} a \\label {eq:a} \\\\ b \\label {eq:b} \\end {align}</p></body>')
+       '<p>Text \\begin {align} a \\label {eq:a} \\\\ b \\label {eq:b} \\end {align}</p>'
+       '<div class="footnotes"><p>     <a\nhref="#kt-1" id="tk-1"><span class="thank-mark">*</span></a>Email</p></div></body>')
 body = r.postprocess(raw, "T")
 dois = r.bib_dois("@article{key,\n title={X},\n doi={10.1000/xyz}\n}\n")
 linked, n = r.link_dois('<p class="bibitem" ><a id="Xkey"></a>A.</p>', dois)
@@ -155,6 +156,8 @@ print(json.dumps({"body": body, "dois": dois, "n": n, "linked": linked}))
         self.assertEqual(res.returncode, 0, res.stderr)
         out = json.loads(res.stdout)
         self.assertNotIn('maketitle', out['body'])
+        self.assertNotIn('#kt-1', out['body'])  # title footnote and its back-link are removed
+        self.assertNotIn('footnotes', out['body'])
         self.assertIn('class="eqblock" id="eq:a"', out['body'])
         self.assertIn('<span class="lbl" id="eq:b"', out['body'])
         self.assertEqual(out['dois'], {'key': '10.1000/xyz'})
