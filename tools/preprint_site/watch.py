@@ -258,7 +258,10 @@ class Builder:
                 side = self.annotations.read_bytes()
             key = hashlib.sha256((self.baseline + self.render_key + render_inputs_key(
                 self.build_dir, self.main)).encode() + side
-                + (TOOLS / "review_diff.py").read_bytes()).hexdigest()   # a new marking rebuilds too
+                + (TOOLS / "review_diff.py").read_bytes()               # a new marking rebuilds too
+                + (TOOLS / "build_site.py").read_bytes()                # and a new page template or asset
+                + b"".join(p.read_bytes() for p in sorted((TOOLS / "static").glob("*")) if p.is_file())
+                ).hexdigest()
             if key == self.marked_key and (self.out / "marked-site").exists():
                 return
             self.marked_state(status="building", baseline=self.baseline)
@@ -579,6 +582,40 @@ def record_open(out: Path, payload: dict) -> dict:
     return req
 
 
+DICTATE_ACTIONS = ("start", "stop", "cancel")
+
+
+def dictate_request_file(out: Path) -> Path:
+    """Where the Ask box's microphone asks the OpenCode desktop plugin (hex-dictate) to drive Hex."""
+    return out / "dictate-request.json"
+
+
+def dictate_state_file(out: Path) -> Path:
+    """Where the hex-dictate plugin reports the last request's state (listening, done with text, ...)."""
+    return out / "dictate-state.json"
+
+
+def record_dictate(out: Path, payload: dict) -> dict:
+    """Post a Hex dictation request (start, stop or cancel) for the desktop plugin."""
+    action = str(payload.get("action", ""))
+    if action not in DICTATE_ACTIONS:
+        return {"error": f"unknown action {action!r}"}
+    req = {"id": uuid.uuid4().hex[:8], "action": action, "epoch_ms": int(time.time() * 1000)}
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = dictate_request_file(out).with_suffix(".tmp")
+    tmp.write_text(json.dumps(req) + "\n")
+    tmp.replace(dictate_request_file(out))    # atomic: the plugin never reads half a request
+    return req
+
+
+def dictate_state(out: Path) -> dict:
+    try:
+        state = json.loads(dictate_state_file(out).read_text())
+        return state if isinstance(state, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def make_prompt(q: dict) -> str:
     where = []
     if q.get("source"):
@@ -682,6 +719,8 @@ def make_handler(builder: Builder, out: Path):
                 return self.send_bytes(f.read_bytes(), self.guess_type(str(f)))
             if path == "/marked" or path.startswith("/marked/"):
                 return self.marked(path[len("/marked"):] or "/")
+            if path == "/__dictate":
+                return self.json(dictate_state(out))
             if path == "/__state":
                 return self.json({**builder.state, "root": str(ROOT), "baseline": builder.baseline})
             if not (out / "site").exists():
@@ -723,7 +762,7 @@ def make_handler(builder: Builder, out: Path):
             if self.path == "/__rebuild":
                 builder.requested.set()
                 return self.json({"queued": True})
-            if self.path not in ("/__ask", "/__open"):
+            if self.path not in ("/__ask", "/__open", "/__dictate"):
                 return self.send_error(404)
             size = int(self.headers.get("Content-Length", 0))
             if size > 64_000:
@@ -732,6 +771,8 @@ def make_handler(builder: Builder, out: Path):
                 payload = json.loads(self.rfile.read(size) or b"{}")
             except json.JSONDecodeError:
                 return self.send_error(400)
+            if self.path == "/__dictate":
+                return self.json(record_dictate(out, payload))
             if self.path == "/__open":
                 req = record_open(out, payload)
                 if req["located"]:

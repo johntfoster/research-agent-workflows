@@ -239,13 +239,14 @@ print(json.dumps({"text": text, "figures": figures, "sections": r.active_section
             '\\paperinput{../notes/b.tex}\n\\end{document}\n')
         (r / 'paper' / 'defs.tex').write_text('\\newcommand{\\x}{x}\n')
         (r / 'paper' / 'sections' / 'a.tex').write_text(
-            'See \\cref{eq:energy}, \\Cref{eq:energy} and \\ref{eq:energy}.\n')
+            'See \\cref{eq:energy}, \\Cref{eq:energy} and \\ref{eq:energy}.\n'
+            'In \\cref{app:x}, \\Cref{app:x} and \\cref{sec:y}.\n')
         (r / 'notes' / 'b.tex').write_text('Notes.\n')
         code = r'''
 import json, tempfile, render_manuscript as r
 from pathlib import Path
 main = (r.ROOT / "paper/main.tex").read_text()
-text = r.prepare_source((r.ROOT / "paper/sections/a.tex").read_text(), {"eq:energy": "4"}, Path(tempfile.mkdtemp()), [])
+text = r.prepare_source((r.ROOT / "paper/sections/a.tex").read_text(), {"eq:energy": "4", "app:x@cref": "[appendix][2][2147483647]B", "sec:y@cref": "[section][1][]1"}, Path(tempfile.mkdtemp()), [])
 print(json.dumps({"sections": r.active_sections(main), "macros": r.MACROS,
                   "wrapper": r.expand_input_macros(main), "text": text}))
 '''
@@ -257,7 +258,8 @@ print(json.dumps({"sections": r.active_sections(main), "macros": r.MACROS,
         self.assertEqual(out['macros'], 'paper/defs')
         self.assertIn('\\input{paper/defs}\n', out['wrapper'])
         self.assertIn('\\newcommand{\\paperinput}[1]', out['wrapper'])
-        self.assertEqual(out['text'], 'See equation~\\eqref{eq:energy}, Equation~\\eqref{eq:energy} and 4.\n')
+        self.assertEqual(out['text'], 'See equation~\\eqref{eq:energy}, Equation~\\eqref{eq:energy} and 4.\n'
+                         'In appendix~\\ref{app:x}, Appendix~\\ref{app:x} and \\cref{sec:y}.\n')
 
     def test_natbib_citations_and_printed_dois_get_shared_markup(self):
         body = ('<p>Ratio [<a\nhref="#Xbiot">3</a>] and [<a\nhref="#Xa">8</a>, <a\nhref="#Xb">9</a>, Eqs. (35)–(39)]. '

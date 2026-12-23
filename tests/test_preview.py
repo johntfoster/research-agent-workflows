@@ -285,6 +285,19 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual((o["file"], o["line"]), ("sec.tex", 3))
         self.assertEqual(json.loads((out / "open-request.json").read_text())["id"], o["id"])
         self.assertIn('fetch("/__open"', urllib.request.urlopen(url + "/__preview/preview.js", timeout=5).read().decode())
+        # Hex dictation: the page posts a request for the hex-dictate plugin and reads its state back.
+        self.assertEqual(json.load(urllib.request.urlopen(url + "/__dictate", timeout=5)), {})
+        req = urllib.request.Request(url + "/__dictate", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"action": "start"}).encode())
+        d = json.load(urllib.request.urlopen(req, timeout=5))
+        self.assertEqual(json.loads((out / "dictate-request.json").read_text()), d)
+        self.assertEqual(d["action"], "start")
+        (out / "dictate-state.json").write_text(json.dumps({"id": d["id"], "state": "done", "text": "why"}))
+        self.assertEqual(json.load(urllib.request.urlopen(url + "/__dictate", timeout=5))["text"], "why")
+        req = urllib.request.Request(url + "/__dictate", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"action": "rm -rf"}).encode())
+        self.assertIn("error", json.load(urllib.request.urlopen(req, timeout=5)))
+        self.assertIn('fetch("/__dictate"', urllib.request.urlopen(url + "/__preview/preview.js", timeout=5).read().decode())
         req = urllib.request.Request(url + "/__rebuild", method="POST", data=b"")
         self.assertTrue(json.load(urllib.request.urlopen(req, timeout=5))["queued"])
 

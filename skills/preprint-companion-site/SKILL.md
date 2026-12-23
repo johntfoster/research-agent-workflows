@@ -45,9 +45,10 @@ in these shared tools, never by editing the manuscript or patching one paper.
   source is not edited) and checks that run's text against the published PDF
   line by line. A formula that TeX broke across lines is split in the HTML at
   TeX's operator when the glyph counts identify it. The site shows the PDF's
-  lines when the window fits the measure, reflows below it, and offers a
-  toggle. Paragraphs that cannot be matched exactly (text that differs from
-  the HTML, an unidentified break inside inline math) reflow; headings, the
+  lines whenever the window fits the measure and reflows only below it; there
+  is no reflow toggle, and the title block carries no link line (the PDF,
+  reproduction and repository links are in the top bar). Paragraphs that
+  cannot be matched exactly (text that differs from the HTML, an unidentified break inside inline math) reflow; headings, the
   title block, tables and the bibliography are not set line for line.
 - **Reference popups.** Hovering a reference for 1 s (or focusing it with the
   keyboard) shows a popup; clicking still jumps to the target. An equation

@@ -1,19 +1,15 @@
 // Margin notes and the inspector panel for the manuscript page.
 
 // PDF line breaks: when paragraphs carry the PDF's lines and the window fits the
-// PDF measure, show them line for line; a header button switches to reflow.
+// PDF measure, show them line for line, true to the PDF; only a window too narrow
+// for the measure reflows.
 (function () {
   if (!document.querySelector(".tex-lines")) return;
-  const KEY = "preprint-site.line-breaks";
   const probe = document.createElement("div");
   probe.style.cssText = "position:absolute;visibility:hidden;width:var(--tex-textwidth)";
   document.body.append(probe);
   const measure = probe.getBoundingClientRect().width;
   probe.remove();
-  const links = document.querySelector("header.paper-head .links");
-  const button = document.createElement("button");
-  button.className = "linebreaks";
-  links && links.append(button);
   // A line that is still wider than the measure (TeX also compresses glyphs
   // slightly through microtype) is tightened: first its spaces, then its
   // letters by at most 2 %.
@@ -90,23 +86,15 @@
   }
   function apply() {
     const fits = document.documentElement.clientWidth >= measure + 48;
-    const wanted = localStorage.getItem(KEY) !== "reflow";
-    document.body.classList.toggle("pdf-lines", fits && wanted);
-    if (!(fits && wanted)) {
+    document.body.classList.toggle("pdf-lines", fits);
+    if (!fits) {
       for (const line of document.querySelectorAll(".tex-lines .tl[style]")) {
         line.style.wordSpacing = line.style.letterSpacing = "";
       }
       document.querySelectorAll(".tex-lines mjx-container[style]").forEach(m => { m.style.fontSize = ""; });
     }
-    button.hidden = !fits;
-    button.textContent = wanted ? "Line breaks: as in the PDF (switch to reflow)"
-                                : "Line breaks: reflowed (switch to the PDF's)";
     fit();
   }
-  button.onclick = () => {
-    localStorage.setItem(KEY, localStorage.getItem(KEY) === "reflow" ? "pdf" : "reflow");
-    apply();
-  };
   window.addEventListener("resize", apply);
   apply();
   // Fit once the fonts are in and MathJax has typeset the inline math.

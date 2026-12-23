@@ -1,0 +1,10 @@
+id = "hex-dictate"
+name = "Hex dictation for the preview"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.js"
+description = "Dictates into the Ask box of a paper's live HTML preview with Hex (local voice dictation), through the hex control CLI on this machine."
+license = "Apache-2.0"
+# process: run `hex dictation start|stop --print|cancel`; server-write: report the state and
+# transcript back to the preview (POST /api/experimental/fs/write).
+capabilities = ["process", "server-write"]

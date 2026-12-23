@@ -60,8 +60,8 @@ article { width: var(--text-w); }
 header.paper-head, header.paper-head p { text-align: center; }
 header.paper-head h1 { font-weight: 400; font-size: 1.578em; line-height: 1.25; margin: 1.2em 0 .9em; } /* \LARGE */
 header.paper-head .byline { font-size: 1.096em; margin: 0 0 .5em; }                              /* \large */
-header.paper-head .links { font-family: var(--sans); font-size: .82rem; margin: 1.2rem 0 2rem; }
-header.paper-head .links a { margin: 0 .5rem; }
+/* The title block matches the PDF: the PDF, reproduction and repository links are in the top bar. */
+header.paper-head { margin-bottom: 2rem; }
 
 article h3, article .sectionHead, article .likesectionHead {
   font-weight: 700; font-size: 1.315em; line-height: 1.25; margin: 3.5ex 0 2ex; text-align: left; } /* \Large\bfseries */
@@ -309,7 +309,6 @@ body.pdf-lines article li:has(> .tex-lines[data-tl-label]) { list-style: none; }
 body.pdf-lines article .tex-lines[data-tl-label] { position: relative; }
 body.pdf-lines article .tex-lines[data-tl-label]::before { content: attr(data-tl-label);
   position: absolute; top: 0; right: calc(100% + var(--tl-sep, .5em)); white-space: nowrap; }
-header.paper-head .links button.linebreaks { all: unset; cursor: pointer; color: var(--accent); }
 
 /* ---------- figure lightbox ---------- */
 article .figure.zoomable { cursor: zoom-in; }

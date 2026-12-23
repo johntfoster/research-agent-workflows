@@ -238,6 +238,19 @@ queues it (delivery `queue`) in this checkout's OpenCode session
   server on loopback with `OPENCODE_SERVER_PASSWORD` or the background
   service's credentials. The browser never sees the server or its password.
 
+**Dictation (Hex).** The microphone button in the box (or Alt+M) dictates with
+Hex, the local voice-dictation app, on the machine that runs OpenCode Desktop.
+Hex's API is closed to web pages, so the page posts `/__dictate`; the server
+writes `.agent-runtime/preview/dictate-request.json`, and the desktop plugin
+`opencode-plugins/hex-dictate` runs `hex dictation start`, then `hex dictation
+stop --print` on the second click, and writes the state and transcript to
+`dictate-state.json`, which the page inserts at the cursor. Enter while
+dictating finishes the dictation; closing the box cancels it. Install the
+plugin with `install_desktop_plugins.py`, as for Ctrl-click above, and
+approve its `process` and `server-write` capabilities; Hex must be running there with `hex` on the app's
+`PATH` (or in `~/.local/bin`). "Hex did not answer" in the box means the plugin
+is not installed, not approved or not running in a window of this paper.
+
 In OpenCode the question arrives as a queued user message that begins
 "PREVIEW QUESTION"; answer it like any user message. A question that could not
 be delivered stays queued with its error, the page copies the prompt to the

@@ -71,6 +71,13 @@
   button.hidden = true;
   document.body.appendChild(button);
 
+  // Outline microphone and stop glyphs (24-unit grid, current colour), as in the OpenCode prompt box.
+  const MIC_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" '
+    + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/>'
+    + '<path d="M19 10v1a7 7 0 0 1-14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/></svg>';
+  const STOP_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">'
+    + '<rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+
   const panel = document.createElement("div");
   panel.id = "preview-ask-panel";
   panel.hidden = true;
@@ -80,7 +87,7 @@
     <textarea rows="3" placeholder="Your question about this passage (Enter sends, Shift+Enter new line, Esc closes)"></textarea>
     <div class="pa-row"><button type="button" class="pa-send">Send to agent</button>
       <button type="button" class="pa-cancel">Cancel</button>
-      <button type="button" class="pa-mic" hidden title="Dictate (Alt+M)">🎤 Dictate</button><span class="pa-note"></span></div>`;
+      <button type="button" class="pa-mic" hidden title="Dictate (Alt+M)" aria-label="Dictate">${MIC_ICON}</button><span class="pa-note"></span></div>`;
   document.body.appendChild(panel);
   const quote = panel.querySelector(".pa-quote"), where = panel.querySelector(".pa-where");
   const box = panel.querySelector("textarea"), note = panel.querySelector(".pa-note");
@@ -185,42 +192,90 @@
     box.focus();
   }
   button.addEventListener("click", openPanel);
-  function closePanel() { stopDictation(); panel.hidden = true; pending = null; box.value = ""; note.textContent = ""; }
+  function closePanel() { cancelDictation(); panel.hidden = true; pending = null; box.value = ""; note.textContent = ""; }
 
-  // Dictation with the browser's own speech recognition (Chrome, Edge, Safari).
-  // Electron-based webviews expose the API but cannot reach a recognition
-  // service, so the button stays hidden there and in Firefox.
+  // Dictation with Hex (local voice dictation) on the machine of the OpenCode desktop app.
+  // Hex's API is closed to web pages, so the page posts /__dictate to the preview server and
+  // the hex-dictate desktop plugin runs `hex dictation start` / `stop --print` there, writing
+  // the state and transcript back for GET /__dictate (see the preprint-preview skill).
   const mic = panel.querySelector(".pa-mic");
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let recognizer = null;
-  if (Recognition && !/Electron|\bCode\//.test(navigator.userAgent)) mic.hidden = false;
-  function stopDictation() { if (recognizer) recognizer.stop(); }
-  function startDictation() {
-    if (recognizer || mic.hidden) return;
-    const r = new Recognition();
-    r.continuous = true; r.interimResults = true; r.lang = document.documentElement.lang || "en-US";
-    const base = box.value && !/\s$/.test(box.value) ? box.value + " " : box.value;
-    let done = "";
-    r.onresult = (ev) => {
-      let interim = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const t = ev.results[i][0].transcript;
-        if (ev.results[i].isFinal) done += t; else interim += t;
-      }
-      box.value = base + done + interim;
-    };
-    r.onerror = (ev) => {
-      note.textContent = ev.error === "not-allowed" ? "microphone access was refused"
-        : ev.error === "network" ? "this browser cannot reach a speech service" : "dictation: " + ev.error;
-      if (ev.error === "network" || ev.error === "service-not-allowed") mic.hidden = true;
-    };
-    r.onend = () => { recognizer = null; mic.classList.remove("on"); mic.textContent = "🎤 Dictate"; box.focus(); };
-    recognizer = r;
-    r.start();
-    mic.classList.add("on"); mic.textContent = "■ Stop";
+  mic.hidden = false;
+  let dictation = null;          // { phase: "starting" | "listening" | "stopping", id }
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  function setMic(on) {
+    mic.classList.toggle("on", on);
+    mic.innerHTML = on ? STOP_ICON : MIC_ICON;
+    mic.title = on ? "Finish dictation (Alt+M)" : "Dictate with Hex (Alt+M)";
+    mic.setAttribute("aria-label", on ? "Finish dictation" : "Dictate with Hex");
+  }
+  setMic(false);
+  async function dictateRequest(action) {
+    const res = await fetch("/__dictate", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }) });
+    if (!res.ok) throw new Error("preview server " + res.status);
+    return (await res.json()).id;
+  }
+  // Wait until the plugin reports request `id` in one of `states`; null on timeout.
+  async function dictateAwait(id, states, ms) {
+    for (const end = Date.now() + ms; Date.now() < end; await pause(250)) {
+      try {
+        const s = await (await fetch("/__dictate")).json();
+        if (s.id === id && states.includes(s.state)) return s;
+      } catch (e) { /* retry */ }
+    }
+    return null;
+  }
+  function insertText(text) {
+    const a = box.selectionStart ?? box.value.length, b = box.selectionEnd ?? a;
+    const pre = box.value.slice(0, a), post = box.value.slice(b);
+    const t = (pre && !/\s$/.test(pre) ? " " : "") + text;
+    box.value = pre + t + post;
+    box.selectionStart = box.selectionEnd = pre.length + t.length;
+  }
+  async function startDictation() {
+    if (dictation) return;
+    dictation = { phase: "starting" };
+    setMic(true); note.textContent = "starting Hex…";
+    try {
+      const id = dictation.id = await dictateRequest("start");
+      const s = await dictateAwait(id, ["listening", "error"], 6000);
+      if (!s) throw new Error("Hex did not answer; is the hex-dictate desktop plugin installed and Hex running?");
+      if (s.state === "error") throw new Error("Hex: " + s.error);
+      if (!dictation) return;                       // cancelled meanwhile
+      dictation.phase = "listening";
+      note.textContent = "Hex is listening; click ■ or press Alt+M to finish";
+    } catch (e) {
+      dictation = null; setMic(false); note.textContent = e.message;
+    }
+  }
+  // Finish the recording and insert the transcript at the cursor.
+  async function stopDictation() {
+    if (!dictation || dictation.phase !== "listening") return;
+    dictation.phase = "stopping";
+    note.textContent = "transcribing…";
+    try {
+      const id = await dictateRequest("stop");
+      const s = await dictateAwait(id, ["done", "no-speech", "error"], 80000);
+      if (!s) note.textContent = "Hex did not return a transcript";
+      else if (s.state === "done") { insertText(s.text); note.textContent = ""; }
+      else note.textContent = s.state === "no-speech" ? "Hex heard no speech" : "Hex: " + s.error;
+    } catch (e) {
+      note.textContent = e.message;
+    } finally {
+      dictation = null; setMic(false); box.focus();
+    }
+  }
+  function cancelDictation() {
+    if (!dictation) return;
+    dictation = null; setMic(false);
+    dictateRequest("cancel").catch(() => {});
+  }
+  function toggleDictation() {
+    if (!dictation) startDictation();
+    else if (dictation.phase === "listening") stopDictation();
   }
   mic.addEventListener("mousedown", (ev) => ev.preventDefault());   // keep focus in the box
-  mic.addEventListener("click", () => (recognizer ? stopDictation() : startDictation()));
+  mic.addEventListener("click", toggleDictation);
 
   // A short confirmation after the panel closes on sending.
   const toast = document.createElement("div");
@@ -248,7 +303,10 @@
 
   async function send() {
     if (!pending) return;
-    stopDictation();
+    if (dictation) {               // Enter while dictating finishes the dictation; a second Enter sends
+      if (dictation.phase === "listening") stopDictation();
+      return;
+    }
     note.textContent = "sending…";
     try {
       const res = await fetch("/__ask", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -276,7 +334,7 @@
     if (ev.isComposing) return;
     if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); }
     else if (ev.key === "Escape") { ev.preventDefault(); closePanel(); }
-    else if (ev.altKey && ev.code === "KeyM") { ev.preventDefault(); recognizer ? stopDictation() : startDictation(); }
+    else if (ev.altKey && ev.code === "KeyM") { ev.preventDefault(); toggleDictation(); }
   });
   // Elsewhere: Enter with manuscript text selected opens the box; Esc closes an open box.
   document.addEventListener("keydown", (ev) => {
@@ -350,13 +408,15 @@
     if (!state.baseline && !MARKED) { bar.hidden = true; return; }
     bar.hidden = false;
     const m = state.marked || {};
-    const parts = [`vs ${state.baseline || m.baseline || "?"}`];
+    const base = String(state.baseline || m.baseline || "?");
+    // A commit hash is shown by its first six characters (full hash in the hover text); names stay whole.
+    const parts = [`vs ${/^[0-9a-f]{7,40}$/i.test(base) ? base.slice(0, 6) : base}`];
     if (m.status === "building") parts.push("marked view rebuilding…");
     else if (m.status === "error") parts.push("marked build failed (last good view kept)");
     if (m.built) parts.push("marked built " + m.built.slice(11, 16));
     if (m.method && !/whole/.test(m.method)) parts.push(m.method);
     info.textContent = parts.join(" · ");
-    info.title = m.message || (m.fallbacks || []).join("\n");
+    info.title = [`baseline ${base}`, m.message || (m.fallbacks || []).join("\n")].filter(Boolean).join("\n");
     bar.querySelector(".pr-pdf").hidden = !(MARKED && m.pdf);
   }
 

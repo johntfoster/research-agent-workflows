@@ -1,3 +1,20 @@
+# v0.19.3 — Dictation in the preview's Ask box; appendix references
+
+- Preview: the Ask box gains a microphone (Alt+M) that dictates with Hex, the
+  local voice-dictation app. The page posts `/__dictate`; the server writes
+  `dictate-request.json` (actions `start`, `stop`, `cancel` only) and serves
+  the state back. The new desktop plugin `opencode-plugins/hex-dictate`
+  (capabilities `process`, `server-write`) runs the `hex` CLI and reports the
+  transcript. Install it with `install_desktop_plugins.py`.
+- Preview: the marked site is also rebuilt when `build_site.py` or a static
+  asset changes, not only when the marking changes.
+- Companion site: `\cref`/`\Cref` to an appendix reads "appendix B" (the type
+  recorded in `main.aux`, with the paper's `\crefname`), not "section B". The
+  PDF's lines are kept whenever the window fits the measure, with no reflow
+  toggle, and the title block's link line moves to the top bar only.
+- `ai_models.json`: `gpt-6.2-sol` is "GPT-6.2 Sol" (OpenAI).
+- Tests cover the dictation endpoint and appendix references.
+
 # v0.19.2 — Keep machine and user names out of reader-facing text
 
 - `session-ledger-builder` step 6: host names, machine names, user names and

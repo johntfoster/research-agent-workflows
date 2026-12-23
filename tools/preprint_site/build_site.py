@@ -191,9 +191,7 @@ MANUSCRIPT_BODY = """<div class="page">
 <div class="status-banner">Working preprint, rendered from the LaTeX source at revision
 <a href="{repo}/tree/{rev}"><code>{rev_short}</code></a>.{legend}</div>
 <article>
-<header class="paper-head"><h1>{title}</h1><p class="byline">{author}</p>{affiliations}
-<p class="links"><a href="manuscript/main.pdf">PDF</a>{reproduce_link}
-<a href="{repo}">Source repository</a></p></header>
+<header class="paper-head"><h1>{title}</h1><p class="byline">{author}</p>{affiliations}</header>
 {body}
 </article></div>
 <aside class="inspector" aria-label="Inspector">
@@ -275,7 +273,6 @@ def main() -> int:
     body = MANUSCRIPT_BODY.format(
         repo=REPOSITORY, rev=rev, code_label=html.escape(CODE["label"]),
         legend=legend(anchors, derivations),
-        reproduce_link='<a href="reproduce/index.html">Reproduce every figure</a>' if HAS_EXAMPLES else "",
         code_description=CODE["description"], rev_short=rev[:10], title=html.escape(meta["title"]),
         author=byline(meta), affiliations=affiliation_list(meta),
         body=(manuscript / "body.html").read_text().replace('src="fig/', 'src="manuscript/fig/'))

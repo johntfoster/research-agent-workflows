@@ -181,8 +181,40 @@ def typeset_pgf(pgf: Path) -> Path:
     return pdf
 
 
+APPENDIX_TYPES = ("appendix", "subappendix", "subsubappendix")
+
+
+def cref_names(kind: str) -> tuple[str, str]:
+    """cleveref's lower- and upper-case names for a reference type, from \\crefname and
+    \\Crefname in the main file or macro file, else cleveref's noabbrev defaults."""
+    src = ""
+    for f in (ROOT / CONFIG["main_tex"], ROOT / CONFIG["macros_tex"]):
+        with contextlib.suppress(OSError):
+            src += f.read_text()
+    lower = re.search(r"\\crefname\{" + kind + r"\}\{([^}]*)\}", src)
+    upper = re.search(r"\\Crefname\{" + kind + r"\}\{([^}]*)\}", src)
+    low = lower.group(1) if lower else "appendix"
+    return low, upper.group(1) if upper else low[:1].upper() + low[1:]
+
+
+def cref_by_type(text: str, labels: dict[str, str]) -> str:
+    """tex4ht's sectioning hides the appendix counter from cleveref, so a \\cref to an
+    appendix would read "section B". Write the reference with the type the PDF build
+    recorded (the label's @cref entry in main.aux), in cleveref's wording."""
+    def ref(m: re.Match) -> str:
+        label = m.group(2)
+        kind = re.match(r"\[([^\]]*)\]", labels.get(label + "@cref", ""))
+        if not kind or kind.group(1) not in APPENDIX_TYPES:
+            return m.group(0)
+        low, up = cref_names(kind.group(1))
+        return f"{up if m.group(1) == 'C' else low}~\\ref{{{label}}}"
+
+    return re.sub(r"\\(c|C)ref\{([^},]+)\}", ref, text)
+
+
 def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list) -> str:
     text = expand_input_macros(text)
+    text = cref_by_type(text, labels)
     # Equations stay TeX for MathJax, so LaTeX never sees their labels: route single-label
     # \cref, \Cref and \ref to an equation through the \eqref override (cleveref's wording).
     eq = r"\{(" + re.escape(PREFIX) + r"[^},]+)\}"
