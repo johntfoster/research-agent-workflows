@@ -67,6 +67,9 @@ installs the paper's tracked hooks when present, and invokes ordinary
 `ai_disclosure.py --hook` reads this commit's `AI model(s):` line and adds any
 new model to `provenance/ai-use.yml` and the generated statement in the same
 commit. Paper-local hooks may also update disclosure files.
+When editing disclosure wording (for example `disclosure.model_record`), never
+name the author's machines, hosts, user names or local paths; readers cannot
+interpret them. Say "session metadata", not where it was found.
 
 Never use `--no-verify`, disable hooks, or fall through to a commit after a
 failed check. Resolve a failure within the authorized scope and rerun; explain

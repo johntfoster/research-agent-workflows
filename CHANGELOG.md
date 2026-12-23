@@ -1,3 +1,12 @@
+# v0.19.2 — Keep machine and user names out of reader-facing text
+
+- `session-ledger-builder` step 6: host names, machine names, user names and
+  local paths are internal metadata; never write them into the AI-use
+  disclosure, the manuscript, the companion site or commit-message prose.
+  Describe sources generically.
+- `commit`: disclosure wording follows the same rule ("session metadata", not
+  where it was found).
+
 # v0.19.1 — Review hovers stay in sync with the response letter
 
 - `review-response-manager` step 8: regenerate the marked-preview hover

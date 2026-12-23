@@ -17,3 +17,5 @@ description: "Index and deduplicate repository-linked session metadata for AI mo
    Keep distinct IDs separate even if they share a model.
 
 5. Store the ledger under `.agent-runtime/commit/`. Report inaccessible stores and hosts, uncertain timestamps, unrecognized formats and coverage bounds. A zero-entry ledger is incomplete evidence, not proof that no agent work occurred.
+
+6. Host names, machine names, user names and local paths are internal metadata. Never write them into reader-facing text: the AI-use disclosure (`provenance/ai-use.yml` and the statements generated from it), the manuscript, the companion site or commit-message prose. Describe sources generically, e.g. "recovered from request, turn, and session metadata".
