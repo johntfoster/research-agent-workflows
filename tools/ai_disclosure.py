@@ -436,6 +436,20 @@ def main(argv: list[str] | None = None) -> int:
     registry_path = root / REGISTRY
     original = registry_path.read_text(encoding="utf-8")
     registry = load_registry(root)
+    local = registry.get("local_generator")
+    if local:
+        # The paper renders its own wording with a local generator; the shared
+        # renderer would replace that wording, so delegate the check or update.
+        script = (root / local).resolve()
+        if root.resolve() not in script.parents or not script.is_file():
+            print(f"ai-disclosure: local_generator not found in repository: {local}", file=sys.stderr)
+            return 1
+        cmd = [sys.executable, str(script)]
+        if args.check:
+            cmd.append("--check")
+        if args.pending_date:
+            cmd += ["--pending-date", args.pending_date]
+        return subprocess.run(cmd, cwd=root).returncode
     first = first_manuscript_commit(root, registry["manuscript_paths"])
     ok = True
     if not args.no_history and (registry.get("history") or {}).get("derive_tools", True):

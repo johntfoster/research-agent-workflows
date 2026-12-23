@@ -67,6 +67,10 @@ installs the paper's tracked hooks when present, and invokes ordinary
 `ai_disclosure.py --hook` reads this commit's `AI model(s):` line and adds any
 new model to `provenance/ai-use.yml` and the generated statement in the same
 commit. Paper-local hooks may also update disclosure files.
+A paper that renders its own disclosure wording names its generator as
+`"local_generator"` in `provenance/ai-use.yml`; `ai_disclosure.py` then runs
+that script (with `--check` or `--pending-date` passed through) instead of the
+shared renderer, so CI checks the paper's own wording.
 When editing disclosure wording (for example `disclosure.model_record`), never
 name the author's machines, hosts, user names or local paths; readers cannot
 interpret them. Say "session metadata", not where it was found.

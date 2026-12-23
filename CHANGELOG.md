@@ -1,3 +1,15 @@
+# v0.19.5 — Delegate the AI-disclosure check to a paper's own generator
+
+- `ai_disclosure.py`: when `provenance/ai-use.yml` names a
+  `"local_generator"` script inside the repository, the tool runs that script
+  (passing `--check` and `--pending-date`) instead of rendering the shared
+  wording. The environment workflow's disclosure check therefore no longer
+  fails, or proposes replacing the statement, for papers with their own
+  wording.
+- Test: delegation, pass-through of `--check`, and refusal of a path outside
+  the repository.
+- Commit skill: documents the `local_generator` key.
+
 # v0.19.4 — Remove title-footnote back-links from the rendered manuscript
 
 - Companion site: `render_manuscript.py` also removes a `\thanks` footnote

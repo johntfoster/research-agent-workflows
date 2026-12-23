@@ -202,6 +202,22 @@ class HistoryDerivedDisclosure(unittest.TestCase):
         self.assertIn('OpenAI Codex (GPT-6 Astra) and Claude Code (Claude Opus 5.5)', statement)
         self.assertEqual(ai_disclosure.main(['--check']), 0)
 
+    def test_local_generator_is_delegated(self):
+        tools = self.root / 'tools'; tools.mkdir()
+        (tools / 'gen.py').write_text(
+            'import sys, pathlib\n'
+            'pathlib.Path("called.txt").write_text(" ".join(sys.argv[1:]))\n'
+            'sys.exit(3 if "--check" in sys.argv else 0)\n')
+        reg = self.registry(); reg['local_generator'] = 'tools/gen.py'
+        (self.root / 'provenance' / 'ai-use.yml').write_text(json.dumps(reg, indent=2) + '\n')
+        self.assertEqual(ai_disclosure.main(['--check']), 3)
+        self.assertEqual((self.root / 'called.txt').read_text(), '--check')
+        self.assertEqual(ai_disclosure.main([]), 0)
+        self.assertFalse((self.root / 'provenance' / 'ai_use_statement.tex').exists())
+        reg['local_generator'] = '../outside.py'
+        (self.root / 'provenance' / 'ai-use.yml').write_text(json.dumps(reg, indent=2) + '\n')
+        self.assertEqual(ai_disclosure.main(['--check']), 1)
+
     def test_default_wording_is_single_author(self):
         self.assertEqual(ai_disclosure.main([]), 0)
         statement = (self.root / 'provenance' / 'ai_use_statement.tex').read_text()
