@@ -83,12 +83,40 @@ def check_pages() -> None:
         report("ok", "deployment", "pages.yml builds with the shared builder")
 
 
+TITLE_BLOCK = TOOLS.parent.parent / "templates" / "paper" / "title-block.tex"
+
+
+def check_title_block(meta: dict) -> None:
+    """Every paper carries the canonical authors and affiliations (templates/paper/title-block.tex)."""
+    authors, affils = meta.get("authors") or [], meta.get("affiliations") or {}
+    if not authors or not affils or not all(a.get("affiliations") for a in authors):
+        report("FAIL", "title block", "authors without affiliations; use authblk \\author[..]/\\affil[..] "
+               "from .agent/shared/templates/paper/title-block.tex")
+        return
+    if not TITLE_BLOCK.is_file():
+        report("ok", "title block", f"{len(authors)} author(s), {len(affils)} affiliation(s)")
+        return
+
+    def norm(s: str) -> str:
+        s = re.sub(r"\\&", "&", s)
+        return re.sub(r"\s+", " ", re.sub(r"[{}\\]", "", s)).strip()
+    want = [norm(m.group(1)) for m in re.finditer(r"\\affil(?:\[[^\]]*\])?\{(.*)\}\s*$",
+                                                   TITLE_BLOCK.read_text(), re.M)]
+    have = {norm(v) for v in affils.values()}
+    missing = [w for w in want if w not in have]
+    if missing:
+        report("FAIL", "title block", f"{len(missing)} canonical affiliation(s) missing, e.g. {missing[0]!r}")
+    else:
+        report("ok", "title block", f"{len(authors)} author(s), canonical affiliations present")
+
+
 def check_manuscript(labels: dict[str, str]) -> None:
     meta_file, body_file = SITE / "manuscript" / "meta.json", SITE / "manuscript" / "body.html"
     if not meta_file.is_file() or not body_file.is_file():
         report("FAIL", "manuscript", "site/manuscript is missing; run render_manuscript.py")
         return
     meta, body = json.loads(meta_file.read_text()), body_file.read_text()
+    check_title_block(meta)
     errors = meta.get("tex_errors")
     errors = len(errors) if isinstance(errors, list) else errors or 0
     if errors or meta.get("unresolved_references"):

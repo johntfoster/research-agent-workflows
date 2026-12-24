@@ -317,7 +317,26 @@ print(json.dumps({"sections": r.active_sections(main), "macros": r.MACROS,
         self.assertRegex(out, r'FAIL\s+deployment')
         self.assertRegex(out, r'FAIL\s+RUN notes.*no example for tab:other')
         self.assertRegex(out, r'ok\s+equation numbers')
+        self.assertRegex(out, r'FAIL\s+title block\s+3 canonical affiliation')
         self.assertIn('failing feature(s)', out)
+
+    def test_audit_title_block_accepts_canonical_and_rejects_plain_author(self):
+        import re as _re
+        block = (CORE / 'templates' / 'paper' / 'title-block.tex').read_text()
+        affils = {k: v.replace('\\&', '&') for k, v in
+                  _re.findall(r'^\\affil\[(\d+)\]\{(.*)\}$', block, _re.M)}
+        self.assertEqual(len(affils), 3)
+        meta_file = self.root / 'site' / 'manuscript' / 'meta.json'
+        env = {**os.environ, 'PREPRINT_SITE_ROOT': str(self.root), 'TEXFIG_ROOT': str(self.root)}
+        for authors, aff, want in (
+                ([{'name': 'John T. Foster', 'affiliations': list(affils)}], affils, r'ok\s+title block'),
+                ([{'name': 'John T. Foster', 'affiliations': []}], {}, r'FAIL\s+title block\s+authors without')):
+            meta = json.loads(meta_file.read_text())
+            meta.update(authors=authors, affiliations=aff)
+            meta_file.write_text(json.dumps(meta))
+            out = subprocess.run([sys.executable, str(TOOLS / 'audit_site.py')], cwd=self.root,
+                                 capture_output=True, text=True, env=env).stdout
+            self.assertRegex(out, want)
 
     def test_texfig_pgf_is_self_contained(self):
         sys.path.insert(0, str(CORE / 'tools' / 'figures'))

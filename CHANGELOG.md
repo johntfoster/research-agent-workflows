@@ -1,3 +1,18 @@
+# v0.19.6 — Canonical title block for every paper
+
+- `templates/paper/title-block.tex`: the authblk title block (author, email
+  and three affiliations) every paper uses; only the title changes, and
+  co-authors are added after it.
+- `audit_site.py`: new `title block` check. It fails when an author has no
+  affiliation or a canonical affiliation is missing from the rendered
+  manuscript.
+- Paper-repository bootstrapper: a paper is not bootstrapped until it uses
+  the title block, mirrors it in `\hypersetup`, has its companion-site data
+  files and passes the `title block` check; audits report drift.
+- Preprint companion site: setup starts by checking the title block against
+  the template.
+- Tests: the audit accepts the canonical block and rejects a plain `\author`.
+
 # v0.19.5 — Delegate the AI-disclosure check to a paper's own generator
 
 - `ai_disclosure.py`: when `provenance/ai-use.yml` names a

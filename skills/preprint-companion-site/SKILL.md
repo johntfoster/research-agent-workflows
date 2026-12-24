@@ -34,7 +34,10 @@ in these shared tools, never by editing the manuscript or patching one paper.
 
 - **Preprint.** The whole manuscript in HTML (tex4ht + MathJax 3), equation
   numbers identical to the PDF, justified text, title/authors/affiliations from
-  `\title`/`\author`/`\affil`, bibliography with a doi.org link for every entry
+  `\title`/`\author`/`\affil` (authblk, using the canonical block in
+  `templates/paper/title-block.tex`; the audit's `title block` check fails
+  when an author has no affiliation or a canonical affiliation is missing,
+  and the fix is in the manuscript, reported to the author), bibliography with a doi.org link for every entry
   that has a `doi` field.
 - **PDF line breaks** (opt-in, LuaLaTeX papers, `"exact_line_breaks": true`).
   Body paragraphs, list items, the abstract and float captions break exactly
@@ -231,8 +234,11 @@ line (recorded by the script); a derivation anchor's is a substring. For a
 
 1. Pin this workflow core as `.agent/shared` (the paper-repository
    bootstrapper does this) and add `pages.yml` as above.
-2. Write `site/site.json` with `"exact_line_breaks": true` (LuaLaTeX
-   papers). Find the `html_drop_preamble_lines` by running the renderer:
+2. Check the manuscript's title block against
+   `.agent/shared/templates/paper/title-block.tex` (authblk `\author[..]`
+   and `\affil[..]`); if it differs, record it under "Requests to the paper"
+   and ask the author before the site is published. Write `site/site.json`
+   with `"exact_line_breaks": true` (LuaLaTeX papers). Find the `html_drop_preamble_lines` by running the renderer:
    packages tex4ht rejects (fontspec, microtype, unicode-math) go there. The
    `\eqref` override is injected after `\input{<macros_tex>}`, or before
    `\begin{document}` when there is none. Sections are followed through
