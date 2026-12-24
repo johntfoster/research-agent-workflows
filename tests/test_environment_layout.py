@@ -126,6 +126,11 @@ class InstallTests(unittest.TestCase):
             dest = bootstrap_project.create(Path(tmp) / "new", "new", "https://github.com/example/new",
                                             "ab" * 20, "New")
             self.assertTrue((dest / WORKFLOW).is_file())
+            site = json.loads((dest / "site" / "site.json").read_text())
+            self.assertEqual((site["repository"], site["macros_tex"], site["exact_line_breaks"]),
+                             ("https://github.com/example/new", "defs.tex", True))
+            for f in ("site/data/equation-anchors.json", "site/data/derivation-checks.json", "SITE_GOAL.md"):
+                self.assertTrue((dest / f).is_file(), f)
             report = check_layout.check(dest)
             self.assertEqual(check_layout.findings(report), 0, report)
 

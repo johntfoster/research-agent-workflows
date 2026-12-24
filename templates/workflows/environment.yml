@@ -50,6 +50,21 @@ jobs:
             python3 .agent/shared/tools/agentctl layout --check
             # The AI-use statement must not lag the AI model(s) lines in history.
             if [ -f provenance/ai-use.yml ]; then python3 .agent/shared/tools/ai_disclosure.py --check; fi'
+      - name: Uniform paper standard (companion-site audit)
+        # Every paper meets the same standard: canonical title block, macros in the
+        # macros file, PGF figures from texfig, every equation mapped to code or
+        # explained, SymPy derivation checks listed, a RUN example per figure/table.
+        run: |
+          npx --yes "$DEVCONTAINER_CLI" exec --workspace-folder . bash -euo pipefail -c '
+            main=$(python3 -c "import json; print(json.load(open(\"agent-profile.json\")).get(\"manuscript_root\") or \"\")")
+            if [ -z "$main" ] || [ ! -f "$main" ]; then echo "No manuscript yet; nothing to audit."; exit 0; fi
+            if [ ! -f site/site.json ]; then
+              echo "::error::$main exists but site/site.json does not; set up the companion site (preprint-companion-site skill)"
+              exit 1
+            fi
+            build=$(python3 -c "import json; print(json.load(open(\"site/site.json\")).get(\"build_dir\", \"build\"))")
+            latexmk -lualatex -interaction=nonstopmode -halt-on-error -outdir="$build" "$main" >/dev/null
+            python3 .agent/shared/tools/preprint_site/audit_site.py'
       - name: Project tests (scripts/ci-tests.sh, if present)
         run: |
           if [ -f scripts/ci-tests.sh ]; then

@@ -1,3 +1,37 @@
+# v0.20.0 — One enforced standard for every paper
+
+Papers drifted: one lacked affiliations, kept its macros where the HTML
+preprint could not see them, and used scaled, opaque, untracked figures. The
+standard is now written once and enforced everywhere.
+
+- Paper-repository bootstrapper: a "Uniform paper standard" (title block,
+  macros file, texfig figures under `figures/`, an anchor entry for every
+  numbered equation, listed SymPy checks, a RUN example per figure and table,
+  the shared Pages site). The scaffold writes `site/site.json`, empty
+  `site/data/*.json` and `SITE_GOAL.md`.
+- Environment workflow template: a new step builds the PDF and runs
+  `audit_site.py` whenever the manuscript exists, and fails a manuscript
+  without `site/site.json`. Consumers adopt it with
+  `install_devcontainer.py --force` (its `--check` reports the drift).
+- `audit_site.py`: `macro file` fails on notation macros in the `main_tex`
+  preamble; `math macros` fails on a paper macro used in math but missing
+  from MathJax; `SymPy notes` fails with no listed check or an unlisted SymPy
+  script (`excluded: [{script, reason}]` for scripts that check no current
+  equation).
+- `render_manuscript.py`: MathJax macros come from the macros file and the
+  `main_tex` preamble (new `texmacros.py`; `\renewcommand`,
+  `\providecommand`, starred and unbraced forms; file wrappers and internal
+  plumbing skipped). Papers with macros in the preamble no longer show raw
+  `\tr`, `\dev`. The `\eqref` override is robust, so `\eqref` in a caption
+  no longer writes a bare `#` into the aux file (TeX errors in the render).
+- `texfig.py`: `save()` marks the PGF and stamps the PGF's SHA-256 in the
+  PDF Subject; `--audit` adds `SCALED`, `UNTRACKED` and `OPAQUE`, and judges
+  `STALE` by the stamp (file times only for unstamped figures), so it holds in
+  a fresh clone.
+- Matplotlib PGF figures skill: figures live in tracked `figures/`; the
+  examples no longer write to `build/`.
+- Tests for each check and for the scaffold's site data.
+
 # v0.19.6 — Canonical title block for every paper
 
 - `templates/paper/title-block.tex`: the authblk title block (author, email

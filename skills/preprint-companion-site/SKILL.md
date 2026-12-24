@@ -79,6 +79,20 @@ in these shared tools, never by editing the manuscript or patching one paper.
 - **Reproduction pages** per example, listing every file it needs, plus a
   setup page; every listed file opens in the source viewer.
 
+## Uniform standard
+
+The site is one part of the uniform paper standard in the
+paper-repository-bootstrapper skill (title block, macros file, texfig figures,
+equation-to-code links, SymPy checks, RUN examples). `audit_site.py` checks
+the whole standard, and the shared CI environment workflow runs it, so it
+fails on: an author without the canonical affiliations (`title block`);
+notation macros outside the macros file (`macro file`); a paper macro used in
+math but not given to MathJax (`math macros`); a figure not made by texfig,
+scaled, untracked, opaque or stale (`PGF figures`); a numbered equation with
+no anchor entry (`code notes`); and no listed, or an unlisted, SymPy script
+(`SymPy notes`). MathJax macros come from the macros file and, for papers not
+yet migrated, the `main_tex` preamble.
+
 ## Pieces
 
 Shared tools (`.agent/shared/tools/preprint_site/`; change them here, never copy them into a paper):
@@ -105,7 +119,7 @@ Per-repository data (curated):
 | `site/site.json` | repository URL, brand, `main_tex`, `macros_tex`, `bib`, `build_dir`, preamble lines tex4ht cannot take (`html_drop_preamble_lines`), `equation_label_prefix`, `exact_line_breaks` and `pdf_engine` (default `lualatex`), `anchor_label_prefixes` (labels that get element ids; default sec/fig/tab/app), `input_macros` (the paper's own `\input` wrappers, macro → directory, e.g. `{"paperinput": "paper/"}`), `pgf_without_pdf` (`stop`, or `typeset` a PGF figure whose PDF is missing or stale alone into `.agent-runtime/pgf-figures/`, with `pgf_preamble`), `code` (name, note label, description, dirs, suffixes, exclude, extra files), `examples_dir`, examples page text, output dir |
 | `site/static/` (optional) | overlay copied over the shared assets, e.g. extra CSS |
 | `site/data/equation-anchors.json` | `equations`: label → implementations `{file, line, line_end, object, method, role, confidence, anchor_text}` |
-| `site/data/derivation-checks.json` | `scripts`: `{script, title, run, writes, summary, checks: [{name, anchor_text, labels, confidence, statement}]}` |
+| `site/data/derivation-checks.json` | `scripts`: `{script, title, run, writes, summary, checks: [{name, anchor_text, labels, confidence, statement}]}`; `excluded`: `[{script, reason}]` for SymPy scripts that check no current equation (an unlisted SymPy script, or no scripts at all, fails the audit) |
 | `examples/<id>/example.json`, `README.md`, `inputs/` | one reproduction recipe per verified example |
 | `examples/SETUP.md` | building the implementation |
 | `SITE_GOAL.md` | the site's durable goal and honest per-example status |

@@ -320,6 +320,61 @@ print(json.dumps({"sections": r.active_sections(main), "macros": r.MACROS,
         self.assertRegex(out, r'FAIL\s+title block\s+3 canonical affiliation')
         self.assertIn('failing feature(s)', out)
 
+    def test_texfig_audit_flags_scaled_opaque_untracked_and_stale(self):
+        sys.path.insert(0, str(CORE / 'tools' / 'figures'))
+        import texfig
+        body = '\\pgfpathrectangle{}{}%\n\\pgfusepath{use as bounding box, clip}%\n'
+        self.assertTrue(texfig.opaque(body + '\\pgfusepath{fill}%\n'))
+        self.assertFalse(texfig.opaque(body + '\\pgfusepath{}%\n\\pgfusepath{fill}%\n'))
+        r = self.root
+        subprocess.run(['git', 'init', '-q', str(r)], check=True)
+        (r / 'figures').mkdir()
+        for name in ('a', 'b'):
+            (r / 'figures' / f'{name}.pgf').write_text(texfig.MARKER + body + '\\pgfusepath{}%\n')
+            (r / 'figures' / f'{name}.pdf').write_bytes(b'%PDF-1.4\n')
+        (r / 'main.tex').write_text('\\begin{document}\n\\resizebox{\\textwidth}{!}{\\import{figures/}{a.pgf}}\n'
+                                    '\\import{figures/}{b.pgf}\n\\end{document}\n')
+        res = subprocess.run([sys.executable, str(CORE / 'tools' / 'figures' / 'texfig.py'), '--audit'],
+                             cwd=r, capture_output=True, text=True, env={**os.environ, 'TEXFIG_ROOT': str(r)})
+        self.assertIn('SCALED   figures/a.pgf', res.stdout)
+        self.assertIn('UNTRACKED figures/b.pgf', res.stdout)
+        self.assertEqual(res.returncode, 1)
+
+    def test_audit_requires_listed_sympy_checks_and_macro_file(self):
+        r = self.root
+        (r / 'main.tex').write_text('\\documentclass{article}\n\\newcommand{\\tr}{\\operatorname{tr}}\n'
+                                    '\\begin{document}\n\\include{sec}\n\\end{document}\n')
+        (r / 'site' / 'data' / 'derivation-checks.json').write_text(json.dumps({'scripts': []}))
+        subprocess.run(['git', 'init', '-q', str(r)], check=True)
+        subprocess.run(['git', 'add', 'checks/proof.py'], cwd=r, check=True)
+        out = subprocess.run([sys.executable, str(TOOLS / 'audit_site.py')], cwd=r, capture_output=True, text=True,
+                             env={**os.environ, 'PREPRINT_SITE_ROOT': str(r), 'TEXFIG_ROOT': str(r)}).stdout
+        self.assertRegex(out, r'FAIL\s+macro file\s+notation macros defined in main.tex')
+        self.assertRegex(out, r'FAIL\s+SymPy notes\s+no symbolic derivation check')
+        self.assertRegex(out, r'FAIL\s+SymPy notes\s+1 SymPy scripts not listed')
+        (r / 'site' / 'data' / 'derivation-checks.json').write_text(json.dumps(
+            {'scripts': [], 'excluded': [{'script': 'checks/proof.py', 'reason': 'fixture'}]}))
+        out = subprocess.run([sys.executable, str(TOOLS / 'audit_site.py')], cwd=r, capture_output=True, text=True,
+                             env={**os.environ, 'PREPRINT_SITE_ROOT': str(r), 'TEXFIG_ROOT': str(r)}).stdout
+        self.assertNotRegex(out, r'not listed')
+
+    def test_preamble_macros_reach_mathjax(self):
+        r = self.root
+        (r / 'main.tex').write_text(
+            '\\documentclass{article}\n\\newcommand{\\tr}{\\operatorname{tr}}\n'
+            '\\newcommand{\\pder}[2]{\\frac{\\partial #1}{\\partial #2}} % comment\n'
+            '\\renewcommand{\\boldsymbol}[1]{\\symbf{#1}}\n\\makeatletter\\newcommand{\\x}{\\@x}\\makeatother\n'
+            '\\begin{document}\n\\newcommand{\\late}{y}\n\\end{document}\n')
+        code = ('from texmacros import manuscript_defs, mathjax_macros; import json; '
+                'print(json.dumps(mathjax_macros(manuscript_defs())))')
+        out = subprocess.run([sys.executable, '-c', code], cwd=r, capture_output=True, text=True, check=True,
+                             env={**os.environ, 'PREPRINT_SITE_ROOT': str(r), 'PYTHONPATH': str(TOOLS)}).stdout
+        macros = json.loads(out)
+        self.assertEqual(macros['tr'], '\\operatorname{tr}')
+        self.assertEqual(macros['pder'], ['\\frac{\\partial #1}{\\partial #2}', 2])
+        for absent in ('boldsymbol', 'x', 'late'):
+            self.assertNotIn(absent, macros)
+
     def test_audit_title_block_accepts_canonical_and_rejects_plain_author(self):
         import re as _re
         block = (CORE / 'templates' / 'paper' / 'title-block.tex').read_text()

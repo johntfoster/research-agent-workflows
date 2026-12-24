@@ -27,7 +27,7 @@ import texfig
 texfig.setup()                                          # before any pyplot figure
 fig, axes = texfig.figure(width=1.0, aspect=0.40, ncols=2)   # 1.0 = \textwidth
 ...                                                     # plot as usual
-texfig.save(fig, ROOT / "build/<area>/<name>")          # writes <name>.pgf and <name>.pdf
+texfig.save(fig, ROOT / "figures/<name>")              # writes <name>.pgf and <name>.pdf
 ```
 
 - `width` is the printed width as a fraction of `\textwidth`, and `aspect` is
@@ -85,7 +85,7 @@ each figure with:
 ```latex
 \begin{figure}[htbp]
  \centering
- \import{build/<area>/}{<name>.pgf}
+ \import{figures/}{<name>.pgf}
  \caption{...}
  \label{fig:...}
 \end{figure}
@@ -95,15 +95,27 @@ Use `\import`, not `\input`: it also finds the PNG files of rasterized
 artists. Do not wrap the figure in `\resizebox` or `\scalebox`. Change
 `width` in the script instead.
 
+Uniform layout (every paper): figures live in the tracked `figures/`
+directory at the repository root, `figures/<name>.pgf` beside
+`figures/<name>.pdf` and any rasterized PNGs, all committed. Never include a
+figure from `build/` or another ignored path: a clean clone, CI and the
+companion site must find it.
+
 ## Checks before a figure is done
 
 1. Run the generator. Then run
-   `python3 .agent/shared/tools/figures/texfig.py --check build/<area>/<name>.pdf`;
+   `python3 .agent/shared/tools/figures/texfig.py --check figures/<name>.pdf`;
    it fails if any font is not a TeX font (for example DejaVu Sans).
 2. Run `python3 .agent/shared/tools/figures/texfig.py --audit` from the paper
    root. It lists every graphic the manuscript includes: `ok` for a conforming
-   PGF figure, and `NOT PGF`, `STALE` or `FONTS` otherwise. Report every
-   figure that remains nonconforming, with its reason.
+   PGF figure, otherwise `NOT PGF` (an `\includegraphics`), `SCALED` (inside
+   `\resizebox`/`\scalebox`/`\adjustbox`), `UNTRACKED` (not committed, e.g.
+   under `build/`), `OPAQUE` (painted figure background), `STALE` (the PDF
+   was not typeset from this PGF; `texfig.save` stamps the PGF's SHA-256 in
+   the PDF's Subject, so the check holds in a fresh clone) or `FONTS`. The
+   shared CI environment workflow and `audit_site.py` run it, and any
+   nonconforming figure fails them. Report every figure that remains
+   nonconforming, with its reason.
 3. Build the PDF once with the latex-build skill (latexmk). Inspect the
    rendered page: legends must not cover data, nothing may be clipped, and the
    labels must match the notation in the text.
@@ -127,11 +139,13 @@ script reads. Then:
 1. Replace the backend setup (`matplotlib.use('Agg')`, `figsize=`) with
    `texfig.setup()` and `texfig.figure(width, aspect, ...)`. Remove
    per-artist font sizes and `tight_layout`.
-2. Replace `savefig` with `texfig.save`. Record the `.pgf` beside the `.pdf`
+2. Replace `savefig` with `texfig.save`, writing to `figures/<name>`. Remove
+   a paper-local style module that duplicates `texfig.setup()` (fonts, sizes,
+   pgf preamble); put paper-specific settings in `figure-style.json`. Record the `.pgf` beside the `.pdf`
    in any artifact list or hash record.
 3. Regenerate the figure and confirm that its records are unchanged. In the
-   manuscript, replace `\includegraphics[...]{x.pdf}` with
-   `\import{dir/}{x.pgf}`.
+   manuscript, replace `\includegraphics[...]{x.pdf}` or a scaled
+   `\resizebox{..}{!}{\import{..}{x.pgf}}` with `\import{figures/}{x.pgf}`.
 4. Run the checks above. If a figure cannot be regenerated (missing inputs, a
    failed provenance gate), keep its `\includegraphics`, convert the script
    anyway, and record the gap for the author.

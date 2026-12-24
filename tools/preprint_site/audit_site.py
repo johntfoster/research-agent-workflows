@@ -110,6 +110,31 @@ def check_title_block(meta: dict) -> None:
         report("ok", "title block", f"{len(authors)} author(s), canonical affiliations present")
 
 
+def check_macros(meta: dict, body: str) -> None:
+    """Every paper macro used in the HTML's math is defined for MathJax (meta.json macros)."""
+    from texmacros import manuscript_defs, mathjax_macros
+    defined = set(mathjax_macros(manuscript_defs()))
+    known = set(meta.get("macros") or {})
+    used = set(re.findall(r"\\([A-Za-z]+)", " ".join(
+        re.findall(r"\\\(.*?\\\)|\\\[.*?\\\]|\\begin\{(?:equation|align|gather|multline)\*?\}.*?"
+                   r"\\end\{(?:equation|align|gather|multline)\*?\}", body, re.S))))
+    from texmacros import mathjax_macros as _mm
+    main = ROOT / CONFIG["main_tex"]
+    preamble = main.read_text(errors="replace").split("\\begin{document}", 1)[0] if main.is_file() else ""
+    in_main = sorted(set(_mm(re.sub(r"(?<!\\)%.*", "", preamble))) - {"bm"})
+    if in_main:
+        report("FAIL", "macro file", f"notation macros defined in {CONFIG['main_tex']} "
+               f"(\\{', \\'.join(in_main[:5])}); move them to {CONFIG['macros_tex']} and \\input it")
+    else:
+        report("ok", "macro file", f"notation macros live in {CONFIG['macros_tex']}")
+    missing = sorted((defined - known) & used)
+    if missing:
+        report("FAIL", "math macros", f"{len(missing)} paper macro(s) used in math but not given to MathJax, "
+               f"e.g. \\{missing[0]}; re-render with the current render_manuscript.py")
+    else:
+        report("ok", "math macros", f"{len(defined)} paper macro(s) defined for MathJax")
+
+
 def check_manuscript(labels: dict[str, str]) -> None:
     meta_file, body_file = SITE / "manuscript" / "meta.json", SITE / "manuscript" / "body.html"
     if not meta_file.is_file() or not body_file.is_file():
@@ -117,6 +142,7 @@ def check_manuscript(labels: dict[str, str]) -> None:
         return
     meta, body = json.loads(meta_file.read_text()), body_file.read_text()
     check_title_block(meta)
+    check_macros(meta, body)
     errors = meta.get("tex_errors")
     errors = len(errors) if isinstance(errors, list) else errors or 0
     if errors or meta.get("unresolved_references"):
@@ -191,20 +217,26 @@ def check_derivations(labels: dict[str, str]) -> None:
         report("FAIL" if sympy else "warn", "SymPy notes",
                f"site/data/derivation-checks.json is missing; {len(sympy)} SymPy scripts in the repository")
         return
-    scripts = json.loads(data.read_text())["scripts"]
-    listed = {(ROOT / s["script"]).resolve() for s in scripts}
+    spec = json.loads(data.read_text())
+    scripts = spec["scripts"]
+    # Scripts that check no current equation are excluded explicitly, with a reason.
+    excluded = {(ROOT / e["script"]).resolve() for e in spec.get("excluded", []) if e.get("reason")}
+    listed = {(ROOT / s["script"]).resolve() for s in scripts} | excluded
     missing = [s["script"] for s in scripts if not (ROOT / s["script"]).is_file()]
     bad_labels = sorted({lab for s in scripts for c in s["checks"] for lab in c["labels"]
                          if labels and lab not in labels})
     unlisted = [str(p.relative_to(ROOT)) for p in sympy if p.resolve() not in listed]
     if missing or bad_labels:
         report("FAIL", "SymPy notes", f"missing scripts {missing}, unknown labels {bad_labels}")
+    elif not scripts:
+        report("FAIL", "SymPy notes", "no symbolic derivation check is listed; write SymPy checks of the "
+               "paper's derivations and list them in site/data/derivation-checks.json")
     else:
         n = sum(len(s["checks"]) for s in scripts)
         report("ok", "SymPy notes", f"{len(scripts)} scripts, {n} checks")
     if unlisted:
-        report("warn", "SymPy notes", f"{len(unlisted)} SymPy scripts not listed (list them, or confirm "
-               "they check no current equation): " + ", ".join(unlisted[:6]) + (" ..." if len(unlisted) > 6 else ""))
+        report("FAIL", "SymPy notes", f"{len(unlisted)} SymPy scripts not listed (list them, or add them to "
+               "\"excluded\" with a reason): " + ", ".join(unlisted[:6]) + (" ..." if len(unlisted) > 6 else ""))
 
 
 def check_examples(labels: dict[str, str]) -> None:

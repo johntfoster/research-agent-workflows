@@ -44,10 +44,38 @@ def create(dest, project_id, repository, revision, title):
     (workflows/'pages.yml').write_text((CORE/'templates/workflows/pages.yml').read_text().replace('__SHARED_REVISION__',revision))
     install_devcontainer.install(dest,check=False,force=False,project=project_id)
     (dest/'opencode.json').write_text(json.dumps({'$schema':'https://opencode.ai/config.json','instructions':['.agent/shared/AGENTS.shared.md'],'skills':['.agent/shared/skills','agent_local/skills']},indent=2)+'\n')
+    write_site_skeleton(dest, repository, title)
     (dest/'tools').mkdir();(dest/'tools/agentctl').symlink_to('../.agent/shared/tools/agentctl')
     subprocess.run(['git','-C',str(dest),'update-index','--add','--cacheinfo',f'160000,{revision},.agent/shared'],check=True)
     subprocess.run(['git','-C',str(dest),'config','core.hooksPath','.githooks'],check=True)
     return dest
+
+
+SITE_JSON = {
+    'brand': None, 'repository': None,
+    'main_tex': 'main.tex', 'macros_tex': 'defs.tex', 'bib': 'references.bib', 'build_dir': 'build',
+    'pdf_engine': 'lualatex', 'exact_line_breaks': True, 'equation_label_prefix': 'eq:',
+    'html_drop_preamble_lines': [],
+    'code': {'name': 'C++ (MOOSE)', 'label': 'C++',
+             'description': 'the MOOSE source at the line that evaluates the equation',
+             'dirs': ['moose_app/src', 'moose_app/include'], 'suffixes': ['.C', '.h']},
+    'examples_dir': 'examples',
+}
+
+
+def write_site_skeleton(dest, repository, title):
+    """The uniform companion-site data every paper carries (preprint-companion-site skill)."""
+    site = dict(SITE_JSON, brand=title, repository=repository)
+    (dest/'site/data').mkdir(parents=True)
+    (dest/'site/site.json').write_text(json.dumps(site, indent=2)+'\n')
+    (dest/'site/data/equation-anchors.json').write_text('{"equations": []}\n')
+    (dest/'site/data/derivation-checks.json').write_text('{"scripts": [], "excluded": []}\n')
+    (dest/'SITE_GOAL.md').write_text(
+        f'# Companion site: {title}\n\n## Objective\n\nThe shared preprint companion site: the HTML '
+        'preprint with equation, citation and section popups; a C++ note on every equation the code '
+        'evaluates; a SymPy note on every symbolically checked derivation; a RUN note on every figure '
+        'and table.\n\n## Acceptance\n\n`python3 .agent/shared/tools/preprint_site/audit_site.py` reports '
+        '`0 failing feature(s)`.\n\n## Per-example status\n\nNone yet.\n\n## Requests to the paper\n\nNone yet.\n')
 
 
 def main():

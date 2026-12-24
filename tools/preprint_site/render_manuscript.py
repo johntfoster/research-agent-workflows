@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from siteconfig import CONFIG, ROOT, expand_input_macros  # noqa: E402
+from texmacros import braced, manuscript_defs, mathjax_macros  # noqa: E402
 
 ANCHORS = "|".join(re.escape(p) for p in CONFIG["anchor_label_prefixes"]) or r"(?!)"
 
@@ -89,30 +90,6 @@ def aux_labels() -> dict[str, str]:
     for m in re.finditer(r"\\newlabel\{([^}]+)\}\{\{([^}]*)\}", AUX.read_text()):
         labels[m.group(1)] = m.group(2)
     return labels
-
-
-def braced(text: str, start: int) -> tuple[str, int]:
-    """Return the contents of the brace group opening at text[start]."""
-    assert text[start] == "{"
-    depth = 0
-    for i in range(start, len(text)):
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start + 1 : i], i + 1
-    raise ValueError("unbalanced braces")
-
-
-def mathjax_macros(defs: str) -> dict[str, object]:
-    macros: dict[str, object] = {"bm": ["\\boldsymbol{#1}", 1]}
-    for m in re.finditer(r"\\DeclareMathOperator\{\\(\w+)\}\{(\w+)\}", defs):
-        macros[m.group(1)] = f"\\operatorname{{{m.group(2)}}}"
-    for m in re.finditer(r"\\newcommand\{\\(\w+)\}(?:\[(\d)\])?", defs):
-        body, _ = braced(defs, m.end())
-        macros[m.group(1)] = [body, int(m.group(2))] if m.group(2) else body
-    return macros
 
 
 def rasterize(spec: str, opts: str, stage: Path, fig_out: Path) -> str:
@@ -626,7 +603,7 @@ def main() -> int:
         for line in CONFIG["html_drop_preamble_lines"]:
             wrapper = wrapper.replace(line + "\n", "")
         inject = ("\\input{eqnums}\n"
-                  "\\renewcommand{\\eqref}[1]{\\HCode{<a class=\"eqref\" href=\"\\##1\">}"
+                  "\\DeclareRobustCommand{\\eqref}[1]{\\HCode{<a class=\"eqref\" href=\"\\##1\">}"
                   "(\\csname eqnum@#1\\endcsname)\\HCode{</a>}}\n")
         macros_input = f"\\input{{{MACROS}}}"
         if macros_input in wrapper:   # after the macros, so \eqref is not redefined again
@@ -660,7 +637,7 @@ def main() -> int:
 
     (OUT / "body.html").write_text(body)
     shutil.copy2(BUILD / f"{MAIN}.pdf", OUT / "main.pdf")
-    defs = (ROOT / CONFIG["macros_tex"]).read_text() if (ROOT / CONFIG["macros_tex"]).exists() else ""
+    defs = manuscript_defs()
     meta = {
         "title": title,
         "author": author,

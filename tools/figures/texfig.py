@@ -13,7 +13,7 @@ scaled in the manuscript, so 9 pt in the figure is 9 pt on the page.
     texfig.setup()                                       # before pyplot is used
     fig, axes = texfig.figure(width=1.0, aspect=0.38, ncols=2)
     ...
-    texfig.save(fig, ROOT / "build/application/capillary-band")
+    texfig.save(fig, ROOT / "figures/capillary-band")
 
 save() writes <stem>.pgf for the manuscript and <stem>.pdf, compiled from the
 same PGF with the same engine and preamble, for previews and the HTML site.
@@ -32,6 +32,7 @@ Command line (from the paper root):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -140,10 +141,20 @@ def save(fig, stem, close: bool = True) -> tuple[Path, Path]:
     pgf, pdf = stem.with_name(stem.name + ".pgf"), stem.with_name(stem.name + ".pdf")
     fig.savefig(pgf)
     _self_contained(pgf)
-    fig.savefig(pdf)
+    # The PDF records which PGF it was typeset from, so staleness does not depend on
+    # file times (a fresh clone gives every file the same, arbitrary order).
+    fig.savefig(pdf, metadata={"Subject": STAMP + _digest(pgf)})
     if close:
         plt.close(fig)
     return pgf, pdf
+
+
+MARKER = "%% Made by texfig.save (research-agent-workflows tools/figures/texfig.py)\n"
+STAMP = "texfig-pgf-sha256:"
+
+
+def _digest(pgf: Path) -> str:
+    return hashlib.sha256(pgf.read_bytes()).hexdigest()
 
 
 def _self_contained(pgf: Path) -> None:
@@ -154,11 +165,35 @@ def _self_contained(pgf: Path) -> None:
     """
     text = pgf.read_text()
     line = "\\providecommand{\\mathdefault}[1]{#1}%\n"
-    if line in text:
+    if line in text and MARKER in text:
         return
-    lines = text.splitlines(keepends=True)
+    lines = [l for l in text.splitlines(keepends=True) if l not in (line, MARKER)]
     first = next(i for i, l in enumerate(lines) if not l.startswith("%"))
-    pgf.write_text("".join(lines[:first]) + line + "".join(lines[first:]))
+    pgf.write_text("".join(lines[:first]) + MARKER + line + "".join(lines[first:]))
+
+
+def opaque(pgf_text: str) -> bool:
+    """True when the figure paints a background: its first path after the bounding box is filled."""
+    for m in re.finditer(r"\\pgfusepath\{([^}]*)\}", pgf_text):
+        if "bounding box" in m.group(1):
+            continue
+        return "fill" in m.group(1)
+    return False
+
+
+def pdf_stamp(pdf: Path) -> str | None:
+    out = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True).stdout
+    m = re.search(r"^Subject:\s*" + re.escape(STAMP) + r"([0-9a-f]{64})", out, re.M)
+    return m.group(1) if m else None
+
+
+def tracked(path: Path) -> bool:
+    try:
+        code = subprocess.run(["git", "ls-files", "--error-unmatch", str(path)], cwd=path.parent,
+                              capture_output=True).returncode
+        return code != 1   # 1: inside a repository but not tracked; 128: no repository
+    except FileNotFoundError:
+        return True
 
 
 def fonts(pdf: Path) -> list[str]:
@@ -217,6 +252,12 @@ def audit(main: Path) -> int:
             walk(base / (name if name.endswith(".tex") else name + ".tex"))
         for m in re.finditer(r"\\(?:sub)?import\{([^}]*)\}\{([^}]+)\}", tex):
             if m.group(2).endswith(".pgf"):
+                before = tex[max(0, m.start() - 80):m.start()]
+                if re.search(r"\\(?:resizebox|scalebox|adjustbox)\b[^\n]*\Z", before):
+                    print(f"SCALED   {m.group(1)}{m.group(2)}  ({path.relative_to(base)}): make it at its "
+                          "printed width with texfig.figure(width=...) and \\import it unscaled")
+                    bad += 1
+                    continue
                 bad += report(base / m.group(1) / m.group(2))
         for m in re.finditer(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}", tex):
             print(f"NOT PGF  {m.group(1)}  ({path.relative_to(base)}): "
@@ -229,8 +270,17 @@ def audit(main: Path) -> int:
         if not pgf.is_file():
             print(f"MISSING  {rel}")
             return 1
-        if not pdf.is_file() or pdf.stat().st_mtime < pgf.stat().st_mtime - 1:
-            print(f"STALE    {rel}: {pdf.name} missing or older; re-run its generator (texfig.save)")
+        text = pgf.read_text(errors="replace")
+        if opaque(text):
+            print(f"OPAQUE   {rel}: figure background is painted; keep texfig.setup() transparency")
+            return 1
+        stamp = pdf_stamp(pdf) if pdf.is_file() else None
+        if not pdf.is_file() or (stamp and stamp != _digest(pgf)) or \
+                (not stamp and pdf.stat().st_mtime < pgf.stat().st_mtime - 1):
+            print(f"STALE    {rel}: {pdf.name} missing or not typeset from this PGF; re-run its generator (texfig.save)")
+            return 1
+        if not tracked(pgf):
+            print(f"UNTRACKED {rel}: commit the figure (keep it out of build/ and other ignored paths)")
             return 1
         foreign = check(pdf)
         if foreign:
