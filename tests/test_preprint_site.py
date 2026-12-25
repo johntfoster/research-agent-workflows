@@ -290,12 +290,21 @@ print(json.dumps({"labels": labels, "expected": sorted(expected),
             'boxed\n\\begin{empheq}[box=\\widefbox]{equation}\n\\vect{u} = \\dot c_f \\label{eq:one}\n\\end{empheq}\n'
             'rows\n\\begin{empheq}[box=\\widefbox]{align}\nx &= \\hat{y} \\label{eq:two}\\\\\nz &= w \\nonumber\\\\\n'
             'p &= q \\label{eq:three}\n\\end{empheq}\nsee \\cref{eq:one}, \\eqref{eq:three}, \\cref{fig:a} and \\cref{sec:later}.\n'
-            '\\begin{figure}\\centering\\fbox{A}\n\\caption{Rate $\\dot c_f$ from \\eqref{eq:energy} with $\\hat{x}$.}'
+            '\\subsection{After the rows}\\label{sec:after}\n'
+            'gathered\n\\begin{empheq}[box=\\fbox]{gather}\nk = l \\label{eq:five}\\\\\nm = n \\label{eq:six}\n\\end{empheq}\n'
+            'unnumbered\n\\begin{empheq}[box=\\widefbox]{align*}\ns &= t\\\\\nv &= w\n\\end{empheq}\n'
+            # Captions: math accents alone, \eqref alone, both, and both behind \protect.
+            '\\begin{figure}\\centering\\fbox{A}\n\\caption{Rate $\\dot c_f$ with $\\hat{x}$.}'
             '\\label{fig:a}\\label{fig:aa}\n\\end{figure}\n'
+            '\\begin{figure}\\centering\\fbox{R}\n\\caption{Energy of \\eqref{eq:energy}.}\\label{fig:r}\n\\end{figure}\n'
+            '\\begin{figure}\\centering\\fbox{C}\n\\caption{Rate $\\dot c_f$ from \\eqref{eq:energy} and \\eqref{eq:three}.}'
+            '\\label{fig:c}\n\\end{figure}\n'
             '\\begin{figure}\\centering\\fbox{B}\n\\caption[Short $\\dot{c}_f$]{Long \\protect$\\ddot c_f$ and '
             '\\protect\\eqref{eq:two}.}\\label{fig:b}\n\\end{figure}\n')
-        (r / 'later.tex').write_text('\\section{Later}\\label{sec:later}\nSee \\cref{fig:b} and \\cref{eq:two}.\n'
-                                     '\\begin{align}\ne &= f \\label{eq:four}\n\\end{align}\n')
+        (r / 'later.tex').write_text('\\section{Later}\\label{sec:later}\nSee \\cref{fig:b}, \\cref{fig:r}, '
+                                     '\\cref{fig:c}, \\cref{eq:two} and \\eqref{eq:six}.\n'
+                                     '\\begin{align}\ne &= f \\label{eq:four}\n\\end{align}\n'
+                                     '\\section{Last}\\label{sec:last}\nEnd.\n')
         (r / 'build').mkdir()
         for _ in range(2):
             pdf = subprocess.run(['pdflatex', '-interaction=nonstopmode', '-halt-on-error', '-output-directory=build',
@@ -313,20 +322,30 @@ print(json.dumps({"labels": labels, "expected": sorted(expected),
         self.assertEqual(meta['missing_labels'], [])
         self.assertEqual(meta['unresolved_references'], 0)
         body = (out / 'body.html').read_text()
-        for label in ('sec:intro', 'eq:energy', 'eq:one', 'eq:two', 'eq:three', 'fig:a', 'fig:aa', 'fig:b',
-                      'sec:later', 'eq:four'):
+        for label in ('sec:intro', 'eq:energy', 'eq:one', 'eq:two', 'eq:three', 'sec:after', 'eq:five', 'eq:six',
+                      'fig:a', 'fig:aa', 'fig:r', 'fig:c', 'fig:b', 'sec:later', 'eq:four', 'sec:last'):
             self.assertIn(f'id="{label}"', body)
-        self.assertEqual(body.count('<div class="eqblock"'), 4)
-        self.assertEqual(body.count('data-frame="box"'), 2)
+        self.assertEqual(body.count('<div class="eqblock"'), 6)
+        self.assertEqual(body.count('data-frame="box"'), 4)
         self.assertNotIn('empheq', body)
-        # The PDF's numbers: a real tag for one row, a stacked tag for two numbered rows.
+        # The PDF's numbers: a real tag for one row, a stacked tag for several numbered rows.
         self.assertIn('\\tag {2}\\label {eq:one}', body)
-        self.assertIn('\\text {(3)}', body)
-        self.assertIn('\\text {(4)}', body)
-        self.assertIn('\\tag {5}\\label {eq:four}', body)
+        for n in (3, 4, 5, 6):
+            self.assertIn(f'\\text {{({n})}}', body)
+        self.assertIn('\\tag {7}\\label {eq:four}', body)
+        # References outside captions, and inside them (the robust \eqref keeps the aux sound);
+        # caption math, accents included, is passed to MathJax unchanged.
         self.assertIn('<a class="eqref" href="#eq:three">(4)</a>', body)
-        self.assertIn('Rate \\(\\dot c_f\\) from <a class="eqref" href="#eq:energy">(1)</a>', body)
-        self.assertIn('Later</h3>', body)
+        self.assertIn('<a class="eqref" href="#eq:six">(6)</a>', body)
+        self.assertIn('Rate \\(\\dot c_f\\) with \\(\\hat {x}\\).', body)
+        self.assertIn('Energy of <a class="eqref" href="#eq:energy">(1)</a>.', body)
+        self.assertIn('Rate \\(\\dot c_f\\) from <a class="eqref" href="#eq:energy">(1)</a> and '
+                      '<a class="eqref" href="#eq:three">(4)</a>.', body)
+        self.assertIn('Long \\(\\ddot c_f\\) and <a class="eqref" href="#eq:two">(3)</a>.', body)
+        aux = (stage / 'main.aux').read_text()
+        self.assertNotIn('href=', aux)                     # no raw link markup in label writes
+        for heading in ('After the rows</h4>', 'Later</h3>', 'Last</h3>'):
+            self.assertIn(heading, body)
         # The page heading and <title> show the title's Greek letters as text, escaped.
         self.assertEqual(meta['title'], 'Fixture τ versus α <b>')
         self.assertEqual(meta['title_tex'], 'Fixture $\\tau$ versus $\\alpha$ <b>')
