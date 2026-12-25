@@ -18,7 +18,10 @@ Writes, under site/manuscript/ (committed, so CI needs no TeX):
               x.pdf that texfig.save() writes beside it
 
 Equation numbers are taken from the PDF build's main.aux and inserted as \\tag,
-so the HTML numbering always matches the PDF.
+so the HTML numbering always matches the PDF. empheq displays are staged as
+plain equations with a framed body (see empheq_displays). A render with TeX
+errors, or that lost a labelled item the PDF has, exits with status 2
+(--allow-incomplete: 0) and is recorded as "complete": false in meta.json.
 """
 from __future__ import annotations
 
@@ -86,9 +89,20 @@ def figure_files(sections: list[str]) -> list[Path]:
 
 
 def aux_labels() -> dict[str, str]:
+    """Label -> printed number from the PDF build's aux; a \\tag{A} is recorded as {A}."""
     labels = {}
-    for m in re.finditer(r"\\newlabel\{([^}]+)\}\{\{([^}]*)\}", AUX.read_text()):
-        labels[m.group(1)] = m.group(2)
+    aux = AUX.read_text()
+    for m in re.finditer(r"\\newlabel\{([^}]+)\}\{(?=\{)", aux):
+        try:
+            value, _ = braced(aux, m.end())
+        except ValueError:
+            continue
+        if value.startswith("{"):
+            with contextlib.suppress(ValueError):
+                inner, end = braced(value, 0)
+                if end == len(value):
+                    value = inner
+        labels[m.group(1)] = value
     return labels
 
 
@@ -189,6 +203,194 @@ def cref_by_type(text: str, labels: dict[str, str]) -> str:
     return re.sub(r"\\(c|C)ref\{([^},]+)\}", ref, text)
 
 
+# empheq displays for the HTML only. tex4ht's MathJax mode has no empheq support, so an
+# empheq display stops LaTeX in the middle of the paragraph and everything after it
+# (equations, sections, labels) is lost; MathJax's own empheq knows only left= and right=.
+# Each one is staged as an ordinary equation that tex4ht passes to MathJax verbatim:
+# the box becomes a CSS border drawn by MathJax around the equation body (any box macro
+# is drawn as this one frame), and each numbered row keeps the PDF's number at the
+# right margin, beside its row, outside the frame.
+EMPHEQ_FRAME = "\\class{eqframe}{\\bbox[border:1px solid;padding:3pt]{%s}}"
+EMPHEQ_INNER = {"equation": None, "align": "aligned", "flalign": "aligned", "gather": "gathered",
+                "multline": "multlined", "alignat": "alignedat", "xalignat": "alignedat"}
+EMPHEQ_DELIMS = {"brace": ("\\{", "\\}"), "brack": ("[", "]"), "paren": ("(", ")"),
+                 "angle": ("\\langle", "\\rangle"), "vert": ("|", "|"), "Vert": ("\\|", "\\|"),
+                 "ceil": ("\\lceil", "\\rceil"), "floor": ("\\lfloor", "\\rfloor")}
+
+
+def _scan_top_level(text: str):
+    """Yield (index, token) for each top-level \\\\ and & of a math body: not inside
+    braces, brackets of a row separator, or a nested \\begin ... \\end environment."""
+    depth = env = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\":
+            if text.startswith("\\\\", i):
+                if depth == 0 and env == 0:
+                    yield i, "\\\\"
+                i += 2
+                continue
+            m = re.match(r"\\(begin|end)\s*\{[^}]*\}|\\[A-Za-z@]+|\\.", text[i:], re.S)
+            if m.group(1):
+                env += 1 if m.group(1) == "begin" else -1
+            i += m.end()
+            continue
+        if ch == "%":                       # a comment runs to the end of the line
+            nl = text.find("\n", i)
+            i = len(text) if nl < 0 else nl + 1
+            continue
+        depth += ch == "{"
+        depth -= ch == "}"
+        if ch == "&" and depth == 0 and env == 0:
+            yield i, "&"
+        i += 1
+
+
+def _rows(body: str) -> tuple[list[str], list[str]]:
+    """Split a math body into its top-level rows and the separators between them
+    (\\\\ with any * and [spacing])."""
+    rows, seps, start = [], [], 0
+    for i, tok in _scan_top_level(body):
+        if tok != "\\\\" or i < start:
+            continue
+        m = re.match(r"\\\\\*?(\s*\[[^\]]*\])?", body[i:])
+        rows.append(body[start:i])
+        seps.append("\\\\" + (m.group(1).strip() if m.group(1) else ""))
+        start = i + m.end()
+    rows.append(body[start:])
+    if len(rows) > 1 and not rows[-1].strip():     # a trailing \\ ends no row
+        rows.pop()
+        seps.pop()
+    return rows, seps
+
+
+def _without_columns(row: str) -> str:
+    """A row's math with its top-level alignment points removed (for a phantom)."""
+    cut = [i for i, tok in _scan_top_level(row) if tok == "&"]
+    return "".join(row[a + 1:b] for a, b in zip([-1] + cut, cut + [len(row)]))
+
+
+def _empheq_side(tex: str, side: str) -> str:
+    """empheq's \\empheql<delim> / \\empheqbigl<delim> as plain \\left / \\bigl delimiters."""
+    def delim(m: re.Match) -> str:
+        pair = EMPHEQ_DELIMS[m.group(3)]
+        d = pair[0] if m.group(2) == "l" else pair[1]
+        return (f"\\big{m.group(2)}{d}" if m.group(1) else
+                ("\\left" if m.group(2) == "l" else "\\right") + d)
+    return re.sub(r"\\empheq(big)?([lr])(" + "|".join(EMPHEQ_DELIMS) + r")(?![A-Za-z])", delim, tex)
+
+
+def empheq_displays(text: str, labels: dict[str, str]) -> str:
+    """Stage every empheq display as an equation MathJax can set (see EMPHEQ_FRAME).
+
+    Runs after equation labels have their PDF \\tag; a row's number is its \\tag, else
+    the PDF number of its label. One numbered row keeps a real \\tag. Several are set
+    as one stacked \\tag* whose entries carry a \\vphantom of their row, so each number
+    sits level with its row at the right margin. Labels stay on the display for anchors.
+    """
+    out, pos = [], 0
+    for m in re.finditer(r"\\begin\s*\{empheq\}", text):
+        if m.start() < pos:
+            continue
+        i = m.end()
+        while i < len(text) and text[i].isspace():
+            i += 1
+        opts = ""
+        if i < len(text) and text[i] == "[":
+            depth, j = 0, i
+            while j < len(text):
+                depth += text[j] in "[{"
+                depth -= text[j] in "]}"
+                j += 1
+                if depth == 0:
+                    break
+            opts, i = text[i + 1:j - 1], j
+        while i < len(text) and text[i].isspace():
+            i += 1
+        env_spec, i = braced(text, i)
+        end = re.compile(r"\\end\s*\{empheq\}").search(text, i)
+        if not end:
+            sys.exit("render_manuscript: an empheq display has no \\end{empheq}")
+        out.append(text[pos:m.start()])
+        out.append(_empheq_equation(opts, env_spec.strip(), text[i:end.start()], labels))
+        pos = end.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _empheq_equation(opts: str, env_spec: str, body: str, labels: dict[str, str]) -> str:
+    env, _, ncols = env_spec.partition("=")
+    base = env.strip().rstrip("*")
+    if base not in EMPHEQ_INNER:
+        sys.exit(f"render_manuscript: empheq around {{{env_spec}}} is not supported in the HTML render")
+    options: dict[str, str] = {}
+    cuts = [i for i, tok in _scan_top_level(opts.replace(",", "&")) if tok == "&"]
+    for part in (opts[a + 1:b] for a, b in zip([-1] + cuts, cuts + [len(opts)])):
+        key, _, value = part.partition("=")
+        if key.strip():
+            options[key.strip()] = value.strip()
+    framed = any(k in options for k in ("box", "innerbox", "outerbox", "marginbox"))
+    left = _empheq_side(options.get("left", ""), "l")
+    right = _empheq_side(options.get("right", ""), "r")
+    if "\\left" in left and "\\right" not in right:
+        right += "\\right."
+    elif "\\right" in right and "\\left" not in left:
+        left = "\\left." + left
+
+    rows, seps = _rows(body) if EMPHEQ_INNER[base] else ([body], [])
+    tags: list[str | None] = []
+    found: list[str] = []
+    clean_rows = []
+    for row in rows:
+        row_labels = re.findall(r"\\label\s*\{([^}]*)\}", row)
+        found += row_labels
+        tag = None
+        # The author's \tag, or the PDF number the label pass added (there may be both).
+        while t := re.search(r"\\tag(\*?)\s*\{", row):
+            content, after = braced(row, t.end() - 1)
+            tag = tag or (content, bool(t.group(1)))
+            row = row[:t.start()] + row[after:]
+        if not tag and not re.search(r"\\(?:nonumber|notag)\b", row):
+            number = next((labels[l] for l in row_labels if l in labels), None)
+            if number:
+                tag = (number, False)
+        row = re.sub(r"\\label\s*\{[^}]*\}|\\(?:nonumber|notag)\b", "", row)
+        clean_rows.append(row.strip())
+        tags.append(tag)
+
+    inner = EMPHEQ_INNER[base]
+    if inner:
+        cols = "{" + ncols.strip() + "}" if inner == "alignedat" else ""
+        joined = "".join(r + (" " + s + " " if k < len(seps) else "") for k, (r, s) in
+                         enumerate(zip(clean_rows, seps + [""])))
+        math = f"\\begin{{{inner}}}{cols}{joined}\\end{{{inner}}}"
+    else:
+        math = clean_rows[0]
+    if framed:
+        math = EMPHEQ_FRAME % math
+    math = f"{left}{math}{right}"
+
+    numbered = [t for t in tags if t]
+    if not numbered:
+        tag_tex, name = "", "equation*"
+    elif len(rows) == 1:
+        content, star = numbered[0]
+        tag_tex, name = f"\\tag{'*' if star else ''}{{{content}}}", "equation"
+    else:
+        stack = "gathered" if inner in ("gathered", "multlined") else "aligned"
+        amp = "" if stack == "gathered" else "&"
+        entries = []
+        for k, (row, tag) in enumerate(zip(clean_rows, tags)):
+            mark = "" if not tag else f"\\text{{{tag[0] if tag[1] else '(' + tag[0] + ')'}}}"
+            entries.append(f"{amp}\\vphantom{{\\displaystyle {_without_columns(row)}}}{mark}"
+                           + (seps[k] if k < len(seps) else ""))
+        tag_tex = f"\\tag*{{$\\begin{{{stack}}}{''.join(entries)}\\end{{{stack}}}$}}"
+        name = "equation"
+    label_tex = "".join(f"\\label{{{l}}}" for l in found)
+    return f"\\begin{{{name}}}\n{math}\n{tag_tex}{label_tex}\n\\end{{{name}}}"
+
+
 def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list) -> str:
     text = expand_input_macros(text)
     text = cref_by_type(text, labels)
@@ -205,6 +407,7 @@ def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list
         return (f"\\tag{{{number}}}\\label{{{label}}}" if number else m.group(0))
 
     text = re.sub(r"\\label\{(" + re.escape(PREFIX) + r"[^}]+)\}", tag, text)
+    text = empheq_displays(text, labels)
 
     # Non-equation labels: leave a stable element id for site anchors.
     text = re.sub(
@@ -234,12 +437,47 @@ def prepare_source(text: str, labels: dict[str, str], stage: Path, figures: list
     return re.sub(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+\.pdf)\}", graphic, text)
 
 
+def anchored_labels(staged: str, labels: dict[str, str]) -> set[str]:
+    """Labels of a staged section that the HTML must carry as element ids: equation and
+    anchor-prefixed labels (site.json) that the PDF build also recorded."""
+    prefixes = (PREFIX, *CONFIG["anchor_label_prefixes"])
+    text = "\n".join(re.split(r"(?<!\\)%", line, maxsplit=1)[0] for line in staged.splitlines())
+    return {l for l in re.findall(r"\\label\s*\{([^}]+)\}", text)
+            if l.startswith(prefixes) and l in labels}
+
+
+def missing_anchors(body: str, expected: set[str]) -> list[str]:
+    """Expected labels with no element id in the HTML: content the render lost."""
+    ids = {html.unescape(i) for i in re.findall(r'\bid="([^"]*)"', body)}
+    return sorted(expected - ids)
+
+
 def tex_text(tex: str) -> str:
     """Plain text of a short LaTeX string (names, affiliations)."""
     tex = re.sub(r"\\(?:footnote|thanks)\{.*\}", "", tex)
     tex = tex.replace("\\&", "&").replace("~", " ")
     tex = re.sub(r"\\[a-zA-Z]+\*?", "", tex)
     return re.sub(r"\s+", " ", tex.replace("{", "").replace("}", "")).strip()
+
+
+GREEK = dict(zip(
+    "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi "
+    "varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega "
+    "Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega".split(),
+    "αβγδϵεζηθϑικλμνξπϖρϱσςτυϕφχψωΓΔΘΛΞΠΣΥΦΨΩ"))
+
+
+def title_text(tex: str) -> str:
+    """The title for the page heading and <title> (both escaped where written): inline
+    math made only of Greek letters ($\\alpha$, \\(\\tau\\), $\\Delta\\omega$) becomes the
+    Unicode letters; all other text, including any other TeX, is kept as it was."""
+    def greek(m: re.Match) -> str:
+        names = re.findall(r"\\([A-Za-z]+)", m.group(1) or m.group(2) or "")
+        rest = re.sub(r"\\[A-Za-z]+|[\s{}]", "", m.group(1) or m.group(2) or "")
+        if names and not rest and all(n in GREEK for n in names):
+            return "".join(GREEK[n] for n in names)
+        return m.group(0)
+    return re.sub(r"(?<!\\)\$([^$]+?)(?<!\\)\$|\\\((.+?)\\\)", greek, tex)
 
 
 def authors_and_affiliations(main: str) -> tuple[list, dict]:
@@ -356,7 +594,13 @@ def postprocess(raw: str, title: str) -> str:
         ident = f' id="{found[0]}" data-label="{found[0]}"' if found else ""
         # Further labels (rows of align, gather, ...) anchor inside the same block.
         extra = "".join(f'<span class="lbl" id="{l}" data-label="{l}"></span>' for l in found[1:])
-        return f'</p><div class="eqblock"{ident}>{extra}{math}</div><p class="cont">'
+        if m.group(1).rstrip("*") in ("equation", "multline") and len(found) > 1:
+            # One display, several labels (as LaTeX allows): MathJax takes one \label.
+            for l in found[1:]:
+                math = math.replace(f"\\label {{{l}}}", "", 1)
+        # A staged empheq box: a hook for site CSS (.eqblock[data-frame]); class stays as is.
+        frame = ' data-frame="box"' if "\\class {eqframe}" in math else ""
+        return f'</p><div class="eqblock"{ident}{frame}>{extra}{math}</div><p class="cont">'
 
     envs = r"(?:equation|align|gather|multline|flalign|eqnarray)\*?"
     body = re.sub(r"\\begin \{(" + envs + r")\}.*?\\end \{\1\}", eqblock, body, flags=re.S)
@@ -547,6 +791,9 @@ def main() -> int:
                     help="LaTeX passes before tex4ht (default 3, as htlatex; the watcher uses 1 once "
                          "a staged run exists)")
     ap.add_argument("--timings", action="store_true", help="print how long each step took")
+    ap.add_argument("--allow-incomplete", action="store_true",
+                    help="exit 0 even when the render has TeX errors or lost labelled content "
+                         "(still recorded in meta.json; for callers that grade renders themselves)")
     args = ap.parse_args()
     OUT = Path(args.output).resolve()
     import time
@@ -564,7 +811,8 @@ def main() -> int:
     main_tex = (ROOT / CONFIG["main_tex"]).read_text()
     labels = aux_labels()
     sections = active_sections(main_tex)
-    title = re.search(r"\\title\{([^}]*)\}", main_tex).group(1)
+    title_tex = re.search(r"\\title\{([^}]*)\}", main_tex).group(1)
+    title = title_text(title_tex)
     authors, affiliations = authors_and_affiliations(main_tex)
     author = ", ".join(a["name"] for a in authors)
     abstract_tex = ""
@@ -572,6 +820,7 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "fig").mkdir(exist_ok=True)
     figures: list = []
+    expected: set[str] = set()   # labels the staged sections define and the PDF numbered
     # The line-break capture reads only the PDF build, so it runs while tex4ht works.
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     pending_capture = None
@@ -593,7 +842,9 @@ def main() -> int:
         for name in sections:
             text = (ROOT / f"{name}.tex").read_text()
             (stage / f"{name}.tex").parent.mkdir(parents=True, exist_ok=True)
-            (stage / f"{name}.tex").write_text(prepare_source(text, labels, stage, figures))
+            staged = prepare_source(text, labels, stage, figures)
+            (stage / f"{name}.tex").write_text(staged)
+            expected |= anchored_labels(staged, labels)
         eqnums = "".join(
             f"\\expandafter\\def\\csname eqnum@{k}\\endcsname{{{v}}}\n"
             for k, v in labels.items() if k.startswith(PREFIX)
@@ -635,11 +886,13 @@ def main() -> int:
         body, stats, typography = texbreaks.apply(body, paragraphs)
         line_breaks = {"check_against_pdf": check, **stats, "typography": typography}
 
+    missing = missing_anchors(body, expected)
     (OUT / "body.html").write_text(body)
     shutil.copy2(BUILD / f"{MAIN}.pdf", OUT / "main.pdf")
     defs = manuscript_defs()
     meta = {
         "title": title,
+        "title_tex": title_tex,
         "author": author,
         "authors": authors,
         "affiliations": affiliations,
@@ -653,6 +906,8 @@ def main() -> int:
         ).hexdigest(),
         "tex_errors": errors,
         "unresolved_references": unresolved,
+        "missing_labels": missing,
+        "complete": not errors and not missing,
         "line_breaks": line_breaks,
     }
     (OUT / "meta.json").write_text(json.dumps(meta, indent=1) + "\n")
@@ -671,6 +926,15 @@ def main() -> int:
         if chk.get("compared") and not chk.get("identical"):
             print("warning: the capture run does not reproduce the published PDF; rebuild the PDF "
                   "from the same sources first", file=sys.stderr)
+    if errors or missing:
+        # A TeX error in the tex4ht run can drop everything after it; never report that as done.
+        print(f"render_manuscript: INCOMPLETE render: {len(errors)} TeX errors"
+              + (f" (first: {errors[0]})" if errors else "")
+              + (f"; {len(missing)} labelled items of the PDF missing from the HTML: "
+                 + ", ".join(missing[:8]) + (" ..." if len(missing) > 8 else "") if missing else "")
+              + f"; see {(Path(args.stage) / 'main.log') if args.stage else 'the tex4ht log (rerun with --stage)'}",
+              file=sys.stderr)
+        return 0 if args.allow_incomplete else 2
     return 0
 
 

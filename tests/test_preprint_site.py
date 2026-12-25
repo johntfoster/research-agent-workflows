@@ -164,6 +164,190 @@ print(json.dumps({"body": body, "dois": dois, "n": n, "linked": linked}))
         self.assertEqual(out['n'], 1)
         self.assertIn('https://doi.org/10.1000/xyz', out['linked'])
 
+    def run_render_code(self, code, stdin=None):
+        env = {**os.environ, 'PREPRINT_SITE_ROOT': str(self.root), 'PYTHONPATH': str(TOOLS)}
+        res = subprocess.run([sys.executable, '-c', code], input=stdin, capture_output=True, text=True, env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def test_empheq_displays_are_staged_as_mathjax_equations(self):
+        # Sources as prepare_source holds them after the PDF numbers became \tag's.
+        src = {
+            'one': '\\begin{empheq}[box=\\widefbox]{equation}\n\\vect{u} = \\dot c_f \\tag{2}\\label{eq:one}\n\\end{empheq}',
+            'rows': ('\\begin{empheq}[box=\\widefbox]{align}\nx &= \\hat{y} \\tag{3}\\label{eq:two}\\\\\n'
+                     'z &= \\frac{a}{b} \\nonumber\\\\\np &= \\begin{pmatrix}1 & 2\\\\ 3 & 4\\end{pmatrix} '
+                     '\\tag{4}\\label{eq:three}\n\\end{empheq}'),
+            'brace': '\\begin{empheq}[left=\\empheqlbrace]{align}\nu &= v \\label{eq:six}\\\\\nw &= z \\label{eq:seven}\n\\end{empheq}',
+            'cols': '\\begin{empheq}[box=\\fbox]{alignat=2}\na &= b &\\quad c &= d \\tag{9}\\label{eq:eight}\\\\\ne &= f & g &= h\\notag\n\\end{empheq}',
+            'gather': ('\\begin{empheq}[box={\\fcolorbox{red}{white}}]{gather}\nk = l \\tag{11}\\label{eq:ten}\\\\[4pt]\n'
+                       'm = n \\tag{A}\\tag{A}\\label{eq:custom}\n\\end{empheq}'),
+            'star': '\\begin{empheq}[box=\\widefbox]{align*}\ns &= t\\\\\nx &= y\n\\end{empheq}',
+        }
+        code = ('import json, sys, render_manuscript as r; src = json.load(sys.stdin); '
+                'print(json.dumps({k: r.empheq_displays(v, {"eq:six": "7", "eq:seven": "8"}) for k, v in src.items()}))')
+        out = self.run_render_code(code, json.dumps(src))
+        frame = '\\class{eqframe}{\\bbox[border:1px solid;padding:3pt]{'
+        for name, text in out.items():
+            self.assertNotIn('empheq', text, name)
+            self.assertEqual(text.count('\\begin{equation'), 1, name)
+        # One numbered row: a real \tag at the margin, the box only around the body.
+        self.assertEqual(out['one'], '\\begin{equation}\n' + frame + '\\vect{u} = \\dot c_f}}\n'
+                         '\\tag{2}\\label{eq:one}\n\\end{equation}')
+        # Several rows: one stacked \tag* whose entries match their rows' heights.
+        rows = out['rows']
+        self.assertIn(frame + '\\begin{aligned}x &= \\hat{y} \\\\ z &= \\frac{a}{b} \\\\ p &= \\begin{pmatrix}', rows)
+        self.assertIn('\\tag*{$\\begin{aligned}&\\vphantom{\\displaystyle x = \\hat{y}}\\text{(3)}\\\\'
+                      '&\\vphantom{\\displaystyle z = \\frac{a}{b}}\\\\'
+                      '&\\vphantom{\\displaystyle p = \\begin{pmatrix}1 & 2\\\\ 3 & 4\\end{pmatrix}}\\text{(4)}'
+                      '\\end{aligned}$}\\label{eq:two}\\label{eq:three}', rows)
+        self.assertNotIn('\\nonumber', rows)
+        # left= keeps its delimiter, stretched over the rows; numbers come from the PDF labels.
+        self.assertIn('\\left\\{\\begin{aligned}u &= v \\\\ w &= z\\end{aligned}\\right.', out['brace'])
+        self.assertIn('\\text{(7)}', out['brace'])
+        self.assertIn('\\text{(8)}', out['brace'])
+        self.assertNotIn('bbox', out['brace'])
+        self.assertIn('\\begin{alignedat}{2}a &= b &\\quad c &= d \\\\ e &= f & g &= h\\end{alignedat}', out['cols'])
+        self.assertIn('\\vphantom{\\displaystyle a = b \\quad c = d}\\text{(9)}\\\\&\\vphantom{\\displaystyle e = f  g = h}'
+                      '\\end{aligned}', out['cols'])
+        # Row spacing is kept in both stacks; an author's \tag{A} prints as (A), once.
+        self.assertIn('\\begin{gathered}k = l \\\\[4pt] m = n\\end{gathered}', out['gather'])
+        self.assertIn('\\text{(11)}\\\\[4pt]\\vphantom{\\displaystyle m = n}\\text{(A)}', out['gather'])
+        self.assertEqual(out['gather'].count('\\tag'), 1)
+        self.assertIn(frame, out['gather'])
+        self.assertTrue(out['star'].startswith('\\begin{equation*}\n' + frame))
+        self.assertNotIn('\\tag', out['star'])
+        # Anything else stops the render with a message instead of a truncated page.
+        env = {**os.environ, 'PREPRINT_SITE_ROOT': str(self.root), 'PYTHONPATH': str(TOOLS)}
+        res = subprocess.run([sys.executable, '-c', 'import render_manuscript as r; '
+                              'r.empheq_displays("\\\\begin{empheq}{dmath} x \\\\end{empheq}", {})'],
+                             capture_output=True, text=True, env=env)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('not supported', res.stderr)
+
+    def test_framed_and_multi_label_blocks_keep_anchors(self):
+        raw = ('<body><div class="abstract">A</div><p>Text \\begin {equation} \\class {eqframe}{\\bbox [border:1px solid;'
+               'padding:3pt]{\\begin {aligned}x &amp;= y \\\\ z &amp;= w\\end {aligned}}} \\tag *{$\\begin {aligned}&amp;'
+               '\\vphantom {\\displaystyle x = y}\\text {(3)}\\\\&amp;\\vphantom {\\displaystyle z = w}\\text {(4)}'
+               '\\end {aligned}$}\\label {eq:a}\\label {eq:b} \\end {equation} and \\begin {align} p \\tag {5}\\label '
+               '{eq:c}\\\\ q \\tag {6}\\label {eq:d} \\end {align}</p></body>')
+        code = 'import json, sys, render_manuscript as r; print(json.dumps(r.postprocess(sys.stdin.read(), "T")))'
+        body = self.run_render_code(code, raw)
+        self.assertIn('<div class="eqblock" id="eq:a" data-label="eq:a" data-frame="box">'
+                      '<span class="lbl" id="eq:b" data-label="eq:b"></span>', body)
+        self.assertIn('\\label {eq:a}', body)
+        self.assertNotIn('\\label {eq:b}', body)          # MathJax allows one \label per equation
+        # An ordinary align keeps every row's label and no frame marker.
+        self.assertIn('<div class="eqblock" id="eq:c" data-label="eq:c"><span class="lbl" id="eq:d"', body)
+        self.assertIn('\\label {eq:d}', body)
+        self.assertEqual(body.count('data-frame'), 1)
+
+    def test_title_greek_math_becomes_plain_text(self):
+        titles = ['Example $\\tau$ versus $\\alpha$ and beta', '$\\alpha$-stable \\(\\Delta\\omega\\) flows',
+                  'Keep $x_\\alpha$, $\\mathbf{u}$ and \\emph{this}', 'Cost \\$5 and $\\varepsilon$', 'Plain title']
+        code = ('import json, sys, render_manuscript as r; '
+                'print(json.dumps([r.title_text(t) for t in json.load(sys.stdin)]))')
+        out = self.run_render_code(code, json.dumps(titles))
+        self.assertEqual(out, ['Example τ versus α and beta', 'α-stable Δω flows',
+                               'Keep $x_\\alpha$, $\\mathbf{u}$ and \\emph{this}', 'Cost \\$5 and ε', 'Plain title'])
+
+    def test_aux_numbers_and_lost_anchors(self):
+        (self.root / 'build').mkdir()
+        (self.root / 'build' / 'main.aux').write_text(
+            '\\newlabel{eq:a}{{1}{1}{Intro}{equation.1.1}{}}\n'
+            '\\newlabel{eq:custom}{{{A}}{2}{More}{AMS.8}{}}\n'
+            '\\newlabel{eq:custom@cref}{{[equation][2147483647][]{A}}{[1][2][]2}}\n'
+            '\\newlabel{fig:x}{{2}{3}{Rate $\\dot c_f$}{figure.2}{}}\n')
+        code = r'''
+import json, render_manuscript as r
+labels = r.aux_labels()
+staged = "\\label{eq:a} \\label{fig:x} \\label{eq:nopdf} \\label{other:y} % \\label{eq:custom}\n"
+expected = r.anchored_labels(staged, labels)
+print(json.dumps({"labels": labels, "expected": sorted(expected),
+                  "missing": r.missing_anchors('<span id="fig:x"></span>', expected)}))
+'''
+        out = self.run_render_code(code)
+        self.assertEqual(out['labels']['eq:a'], '1')
+        self.assertEqual(out['labels']['eq:custom'], 'A')
+        self.assertTrue(out['labels']['eq:custom@cref'].startswith('[equation]'))
+        self.assertEqual(out['labels']['fig:x'], '2')
+        self.assertEqual(out['expected'], ['eq:a', 'fig:x'])
+        self.assertEqual(out['missing'], ['eq:a'])
+
+    @unittest.skipUnless(all(shutil.which(t) for t in ('pdflatex', 'latex', 'tex4ht', 't4ht', 'kpsewhich'))
+                         and subprocess.run(['kpsewhich', 'empheq.sty'], capture_output=True).stdout.strip(),
+                         'needs TeX Live with tex4ht and empheq')
+    def test_render_boxed_displays_and_accented_captions_end_to_end(self):
+        r = self.root
+        (r / 'main.tex').write_text(
+            '\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{empheq}\n\\usepackage{hyperref}\n'
+            '\\usepackage{cleveref}\n\\input{defs}\n\\title{Fixture $\\tau$ versus $\\alpha$ <b>}\n\\author{A. Author}\n'
+            '\\begin{document}\n'
+            '\\maketitle\n\\begin{abstract}\nAbstract.\n\\end{abstract}\n\\input{sec}\n\\input{later}\n\\end{document}\n')
+        (r / 'defs.tex').write_text('\\newcommand{\\widefbox}[1]{\\fbox{\\hspace{1em}#1\\hspace{1em}}}\n'
+                                    '\\newcommand{\\vect}[1]{\\mathbf{#1}}\n')
+        (r / 'sec.tex').write_text(
+            '\\section{Intro}\\label{sec:intro}\nPlain\n\\begin{equation}\na = b \\label{eq:energy}\n\\end{equation}\n'
+            'boxed\n\\begin{empheq}[box=\\widefbox]{equation}\n\\vect{u} = \\dot c_f \\label{eq:one}\n\\end{empheq}\n'
+            'rows\n\\begin{empheq}[box=\\widefbox]{align}\nx &= \\hat{y} \\label{eq:two}\\\\\nz &= w \\nonumber\\\\\n'
+            'p &= q \\label{eq:three}\n\\end{empheq}\nsee \\cref{eq:one}, \\eqref{eq:three}, \\cref{fig:a} and \\cref{sec:later}.\n'
+            '\\begin{figure}\\centering\\fbox{A}\n\\caption{Rate $\\dot c_f$ from \\eqref{eq:energy} with $\\hat{x}$.}'
+            '\\label{fig:a}\\label{fig:aa}\n\\end{figure}\n'
+            '\\begin{figure}\\centering\\fbox{B}\n\\caption[Short $\\dot{c}_f$]{Long \\protect$\\ddot c_f$ and '
+            '\\protect\\eqref{eq:two}.}\\label{fig:b}\n\\end{figure}\n')
+        (r / 'later.tex').write_text('\\section{Later}\\label{sec:later}\nSee \\cref{fig:b} and \\cref{eq:two}.\n'
+                                     '\\begin{align}\ne &= f \\label{eq:four}\n\\end{align}\n')
+        (r / 'build').mkdir()
+        for _ in range(2):
+            pdf = subprocess.run(['pdflatex', '-interaction=nonstopmode', '-halt-on-error', '-output-directory=build',
+                                  'main.tex'], cwd=r, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(pdf.returncode, 0, pdf.stdout[-2000:])
+        (r / 'build' / 'main.bbl').write_text('')
+        pdf_bytes = (r / 'build' / 'main.pdf').read_bytes()
+        out, stage = r / 'out', r / 'stage'
+        res = self.run_tool('render_manuscript.py', '--output', str(out), '--stage', str(stage))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual((r / 'build' / 'main.pdf').read_bytes(), pdf_bytes)   # the PDF is never touched
+        meta = json.loads((out / 'meta.json').read_text())
+        self.assertEqual(meta['tex_errors'], [])
+        self.assertTrue(meta['complete'])
+        self.assertEqual(meta['missing_labels'], [])
+        self.assertEqual(meta['unresolved_references'], 0)
+        body = (out / 'body.html').read_text()
+        for label in ('sec:intro', 'eq:energy', 'eq:one', 'eq:two', 'eq:three', 'fig:a', 'fig:aa', 'fig:b',
+                      'sec:later', 'eq:four'):
+            self.assertIn(f'id="{label}"', body)
+        self.assertEqual(body.count('<div class="eqblock"'), 4)
+        self.assertEqual(body.count('data-frame="box"'), 2)
+        self.assertNotIn('empheq', body)
+        # The PDF's numbers: a real tag for one row, a stacked tag for two numbered rows.
+        self.assertIn('\\tag {2}\\label {eq:one}', body)
+        self.assertIn('\\text {(3)}', body)
+        self.assertIn('\\text {(4)}', body)
+        self.assertIn('\\tag {5}\\label {eq:four}', body)
+        self.assertIn('<a class="eqref" href="#eq:three">(4)</a>', body)
+        self.assertIn('Rate \\(\\dot c_f\\) from <a class="eqref" href="#eq:energy">(1)</a>', body)
+        self.assertIn('Later</h3>', body)
+        # The page heading and <title> show the title's Greek letters as text, escaped.
+        self.assertEqual(meta['title'], 'Fixture τ versus α <b>')
+        self.assertEqual(meta['title_tex'], 'Fixture $\\tau$ versus $\\alpha$ <b>')
+        site = r / 'site-out'
+        res = self.run_tool('build_site.py', '--manuscript', str(out), '--output', str(site))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        index = (site / 'index.html').read_text()
+        self.assertIn('<title>Fixture τ versus α &lt;b&gt;</title>', index)
+        self.assertIn('<h1>Fixture τ versus α &lt;b&gt;</h1>', index)
+        self.assertNotIn('$\\tau$', index)
+        # A TeX error in the HTML run is a failed render, not a short page with exit status 0.
+        (r / 'later.tex').write_text((r / 'later.tex').read_text() + '\\begin{nosuchenv}x\\end{nosuchenv}\n')
+        res = self.run_tool('render_manuscript.py', '--output', str(out), '--stage', str(stage), '--passes', '1')
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn('INCOMPLETE render', res.stderr)
+        self.assertFalse(json.loads((out / 'meta.json').read_text())['complete'])
+        res = self.run_tool('render_manuscript.py', '--output', str(out), '--stage', str(stage), '--passes', '1',
+                            '--allow-incomplete')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('INCOMPLETE render', res.stderr)
+
     def test_tabular_rules(self):
         # tex4ht output for \toprule, a two-column \cmidrule header, \midrule and \bottomrule.
         table = ('<table id="TBL-1" class="tabular"><colgroup><col /><col /><col /></colgroup>'

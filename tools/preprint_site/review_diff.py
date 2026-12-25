@@ -426,7 +426,7 @@ def shadow_root(dest: Path, diff_tex: str) -> None:
 def render(shadow: Path, manuscript: Path, stage: Path) -> tuple[bool, str, dict]:
     env = {**os.environ, "PREPRINT_SITE_ROOT": str(shadow)}
     r = subprocess.run([sys.executable, str(TOOLS / "render_manuscript.py"), "--output", str(manuscript),
-                        "--stage", str(stage), "--passes", "2"], cwd=shadow, env=env,
+                        "--stage", str(stage), "--passes", "2", "--allow-incomplete"], cwd=shadow, env=env,
                        capture_output=True, text=True)
     meta = {}
     if (manuscript / "meta.json").exists():
