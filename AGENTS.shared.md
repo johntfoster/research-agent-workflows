@@ -67,7 +67,7 @@ per logical unit of work, not after every file save:
 - Start or reuse the preview with
   `python3 .agent/shared/tools/preprint_site/start_preview.py` (never run
   `watch.py` in the foreground); see the preprint-preview skill.
-- A queued OpenCode message that begins "PREVIEW QUESTION" is a question the
+- A queued message that begins "PREVIEW QUESTION" is a question the
   user asked from the preview: answer it as a user message. When the user
   refers to one that did not arrive, read it with
   `python3 .agent/shared/tools/preprint_site/ask_inbox.py`.

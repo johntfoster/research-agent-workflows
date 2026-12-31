@@ -1,6 +1,6 @@
 ---
 name: preprint-preview
-description: Start, check, open (including in the OpenCode desktop app's browser) or stop a paper's live HTML preview (watch.py), and check delivery of the questions asked in it (select text -> Ask), which the preview server queues in the project's live OpenCode session. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, or when a preview question did not arrive, or to review a revision with the changes since a baseline marked up (Clean | Marked toggle, latexdiff).
+description: Start, check, open (including in the OpenCode desktop app's browser) or stop a paper's live HTML preview (watch.py), and check delivery of the questions asked in it (select text -> Ask), which the preview server queues in the project's live OpenCode session or OpenClaw chat. Use at the start of a writing or review session, when the user asks to start, open or restart the preview or the watcher, when the preview is down or shows an old build, or when a preview question did not arrive, or to review a revision with the changes since a baseline marked up (Clean | Marked toggle, latexdiff).
 ---
 
 # Preprint preview
@@ -244,6 +244,7 @@ PREVIEW_DESKTOP_ROUTE=direct PREVIEW_DESKTOP_HOST=<desktop> PREVIEW_EDITOR=<full
 | `PREVIEW_SERVER_HOST` | ssh destination of the server, from the desktop (default: the server's host name) |
 | `PREVIEW_DESKTOP_TERMINAL` | terminal command that takes a program, e.g. `foot` or `gnome-terminal --` (default: the first of kitty, foot, alacritty, gnome-terminal, xterm) |
 | `PREVIEW_DESKTOP_HEX` | Hex program (default: `hex` on the desktop's `PATH` or in `~/.local/bin`) |
+| `PREVIEW_ALLOW_ORIGINS` | exact origins (`https://name:port`), comma separated, of a proxy that rewrites `Host`; for an OpenClaw portal use `--portal` below |
 | `PREVIEW_ALLOW_HOSTS` | extra names, comma separated, the page may be opened under |
 | `PREVIEW_EDITOR` | the editor on the server, as above; `PREVIEW_OPEN_IN` is ignored |
 
@@ -268,8 +269,7 @@ changing it. `/__state` shows `"desktop": "direct"` in this route.
   open the page can still start Hex and open editor windows, so keep the address
   private.
 
-Ask itself still delivers to OpenCode; with no OpenCode server the question stays
-queued and the prompt is copied.
+Where Ask delivers is a separate setting, `PREVIEW_QUESTION_TARGET` (next section).
 
 ## Questions from the preview
 
@@ -277,8 +277,13 @@ Selecting text in the preview and pressing Enter (or the Ask button) opens a
 box; Enter sends, Esc closes. Each question is recorded in
 `.agent-runtime/preview/questions.jsonl` with the passage, its TeX source
 lines, section, nearest equation and page/anchor. The preview server then
-queues it (delivery `queue`) in this checkout's OpenCode session
-(`T/ask_router.py`):
+queues it (`T/ask_router.py`) in one target, chosen by `PREVIEW_QUESTION_TARGET`
+in the server's environment: `opencode` (default) or `openclaw`. The target is
+stored on the question when it is asked, so no question goes to both, and
+changing the setting does not move questions already queued. A running preview
+keeps the setting it started with: stop it and start it again to change it.
+
+**OpenCode** (delivery `queue`), in this checkout's session:
 
 - target: the most recently active, non-archived root session whose location is
   this repository root or worktree; if none exists, a new session titled
@@ -290,6 +295,46 @@ queues it (delivery `queue`) in this checkout's OpenCode session
   server on loopback with `OPENCODE_SERVER_PASSWORD` or the background
   service's credentials. The browser never sees the server or its password.
 
+**OpenClaw** (Gateway `chat.send` with queue mode `followup`, through the
+installed `openclaw` CLI, so a running turn is not interrupted):
+
+- **bound chat (use this):** an agent that opens the preview from an OpenClaw chat
+  binds it to that chat, whose key is in the agent's runtime context:
+
+  ```
+  T/start_preview.py --session agent:<agent>:<rest>   # start or reuse, and bind
+  T/start_preview.py --session KEY --portal URL       # also accept the page in a portal
+  T/start_preview.py --unbind                         # forget both
+  ```
+
+  The chat must exist, be open and have exactly this checkout as its workspace;
+  otherwise nothing changes. Repeat the command to rebind: a running preview uses
+  the new chat from the next question on, without a restart or rebuild. A bound
+  chat selects OpenClaw whatever `PREVIEW_QUESTION_TARGET` says. If the bound chat
+  is later archived or deleted, questions wait; no other chat is used;
+- with nothing bound, `PREVIEW_OPENCLAW_SESSION` names the chat, else the only open
+  chat of the agent in this checkout is used. Chats that another session started
+  count only when named; subagents, automation runs, archived sessions and other
+  checkouts never count. With none or several the question stays queued and the
+  error says why; no session is guessed or created;
+- `PREVIEW_OPENCLAW_AGENT` (default `react`) and `PREVIEW_OPENCLAW_CLI` (default
+  `openclaw` on `PATH`) name the agent and program;
+- idempotent: the chat is stored on the question before sending, and a retry
+  repeats the same message ID and conversation, which the Gateway runs once;
+- access: the CLI uses its own configured credentials, with read and write scope
+  and never admin. OpenClaw refuses messages from a subagent's shell, so a preview
+  that a subagent started cannot deliver: start it from a terminal or main chat.
+  A question from another web page is refused.
+
+The Ask box shows the app and the chat's title, or why the question would wait.
+
+**In an OpenClaw portal** (the page inside the dashboard), a portal sends its own
+`Host` and the browser's origin, so give its address with `--portal`. Only that
+exact origin is accepted, a token in the address is not stored, and a portal
+reopened on another port needs the command again. Dictation needs
+`PREVIEW_DESKTOP_ROUTE=direct` there: no OpenCode plugin is involved. Alt+M works
+while the cursor is in the Ask box.
+
 **Dictation (Hex).** The microphone button in the box (or Alt+M) dictates with
 Hex, the local voice-dictation app, on the machine that runs OpenCode Desktop.
 Hex's API is closed to web pages, so the page posts `/__dictate`; the server
@@ -300,15 +345,18 @@ stop --print` on the second click, and writes the state and transcript to
 dictating finishes the dictation; closing the box cancels it. Install the
 plugin with `install_desktop_plugins.py`, as for Ctrl-click above, and
 approve its `process` and `server-write` capabilities; Hex must be running there with `hex` on the app's
-`PATH` (or in `~/.local/bin`). "Hex did not answer" in the box means the plugin
-is not installed, not approved or not running in a window of this paper. With
+`PATH` (or in `~/.local/bin`). "No dictation: this preview relies on the OpenCode
+desktop plugin" in the box means the plugin is not installed, not approved or not
+running in a window of this paper. The box keeps the cursor, so typing, or Hex
+started with its own shortcut, still works. With
 `PREVIEW_DESKTOP_ROUTE=direct` no plugin is involved (see above).
 
-In OpenCode the question arrives as a queued user message that begins
+The question arrives as a queued user message that begins
 "PREVIEW QUESTION"; answer it like any user message. A question that could not
 be delivered stays queued with its error, the page copies the prompt to the
 clipboard, and the next Ask (or `T/ask_router.py`) retries it.
 
-Diagnose with `T/ask_router.py --status` (server and target session),
+Diagnose with `T/ask_router.py --status` (target session; run it with the
+settings the preview has),
 `T/ask_router.py --dry-run` (what would be sent) and `T/ask_inbox.py`
 (`--peek`, `--all`, `--json`) for the queue itself.

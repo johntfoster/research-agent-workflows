@@ -88,8 +88,9 @@ machine through an SSH forward or the tailnet). It rebuilds per unit of work
 rather than per save (`--request`, `--hold`/`--release`, settle, cap, cooldown,
 no rebuild without an open page). Selecting text there and pressing Ask sends
 the question, its TeX source lines and page anchor straight into the project's
-live OpenCode session as a queued message (`ask_router.py`, v0.12.0); the
-preview server calls OpenCode, so the browser never sees its credentials.
+live OpenCode session as a queued message (`ask_router.py`, v0.12.0), or into
+its OpenClaw chat with `PREVIEW_QUESTION_TARGET=openclaw`; the preview server
+makes the call, so the browser never sees any credentials.
 
 ```sh
 python3 .agent/shared/tools/preprint_site/start_preview.py       # prints the address

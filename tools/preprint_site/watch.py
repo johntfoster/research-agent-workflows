@@ -28,7 +28,8 @@ updated) or the build error; the last good preview stays up when a build fails.
 Selecting text in the preview shows an "Ask" button: the question, the selected
 passage, its TeX source lines and the page/anchor go to
 .agent-runtime/preview/questions.jsonl, and the server (never the browser)
-queues them in the project's live OpenCode session (ask_router.py). A question
+queues them in the project's live OpenCode session, or its OpenClaw chat with
+PREVIEW_QUESTION_TARGET=openclaw (ask_router.py). A question
 that cannot be delivered stays queued and the page copies the prompt instead.
 
 Ctrl-click (Cmd-click) on a word or equation posts /__open: the server locates the
@@ -71,6 +72,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ask_router  # noqa: E402
 import desktop_direct  # noqa: E402
 from siteconfig import CONFIG, ROOT, SITE, TOOLS  # noqa: E402
 
@@ -674,6 +676,7 @@ def record_question(out: Path, payload: dict) -> dict:
         "id": uuid.uuid4().hex[:8],
         "time": dt.datetime.now().isoformat(timespec="seconds"),
         "status": "new",
+        "target": ask_router.current_target(ROOT),      # fixed here: never sent to both
         "text": str(payload.get("text", ""))[:4000],
         "question": str(payload.get("question", ""))[:2000],
         "section": str(payload.get("section", ""))[:200],
@@ -693,18 +696,29 @@ def record_question(out: Path, payload: dict) -> dict:
 
 
 def deliver(qid: str) -> dict:
-    """Queue question `qid` (and any earlier undelivered one) in OpenCode; never raises."""
+    """Queue question `qid` (and any earlier undelivered one) in its target; never raises."""
     try:
-        import ask_router
         for r in ask_router.deliver_pending(ROOT):
             if r["id"] == qid:
                 return r
+        for line in ask_router.inbox(ROOT).read_text().splitlines():     # sent by a simultaneous Ask
+            q = json.loads(line) if line.strip() else {}
+            if q.get("id") == qid and q.get("message"):
+                return {"id": qid, "delivered": True, "session": q["session"], "message": q["message"]}
         return {"delivered": False, "error": "question not found in the inbox"}
     except Exception as exc:  # noqa: BLE001 - the preview keeps serving; the question stays queued
         return {"delivered": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 # ---------------------------------------------------------------- serving
+
+def refuse(headers) -> str:
+    """Why a request may not reach the desktop or an OpenClaw chat; empty when it may."""
+    origins = {desktop_direct.clean_origin(o) for o in desktop_direct.names(os.environ.get("PREVIEW_ALLOW_ORIGINS", ""))}
+    bound = ask_router.route(ROOT).get("origin")
+    return desktop_direct.same_site(headers, desktop_direct.names(os.environ.get("PREVIEW_ALLOW_HOSTS", "")),
+                                    origins | ({bound} if bound else set()))
+
 
 def make_handler(builder: Builder, out: Path, desktop: desktop_direct.DirectDesktop | None = None):
     inject = INJECT.replace("<script ", '<script data-desktop="direct" ') if desktop else INJECT
@@ -745,11 +759,15 @@ def make_handler(builder: Builder, out: Path, desktop: desktop_direct.DirectDesk
                 return self.marked(path[len("/marked"):] or "/")
             if path == "/__dictate":
                 if desktop:
-                    refused = desktop_direct.same_site(self.headers, desktop.allowed)
+                    refused = refuse(self.headers)
                     return self.json({"error": refused}, 403) if refused else self.json(desktop.state())
                 return self.json(dictate_state(out))
+            if path == "/__target":
+                refused = refuse(self.headers)
+                return self.json({"error": refused}, 403) if refused else self.json(ask_router.describe_target(ROOT))
             if path == "/__state":
                 return self.json({**builder.state, "root": str(ROOT), "baseline": builder.baseline,
+                                  "routes": True,       # start_preview.py: this server reads route.json
                                   **({"desktop": "direct"} if desktop else {})})
             if not (out / "site").exists():
                 page = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Preview</title></head>"
@@ -796,8 +814,10 @@ def make_handler(builder: Builder, out: Path, desktop: desktop_direct.DirectDesk
             if size > 64_000:
                 return self.send_error(413)
             body = self.rfile.read(size)
-            if desktop and self.path != "/__ask":
-                refused = desktop_direct.same_site(self.headers, desktop.allowed)
+            # An OpenClaw question starts an agent turn, so another web page must not send one either.
+            guarded = ask_router.current_target(ROOT) == "openclaw" if self.path == "/__ask" else bool(desktop)
+            if guarded:
+                refused = refuse(self.headers)
                 if not refused and self.headers.get_content_type() != "application/json":
                     refused = "not a JSON request"        # a form post needs no permission across sites
                 if refused:
@@ -821,7 +841,7 @@ def make_handler(builder: Builder, out: Path, desktop: desktop_direct.DirectDesk
             where = f" ({q['source']['file']}:{q['source']['lines'][0]})" if q["source"] else ""
             d = q["delivery"]
             print(f"[{q['time'][11:]}] question {q['id']}{where} "
-                  + (f"queued in OpenCode session {d['session']}" if d.get("delivered")
+                  + (f"queued in {ask_router.TARGETS[q['target']]} session {d['session']}" if d.get("delivered")
                      else f"kept in the inbox: {d.get('error')}"), flush=True)
             return self.json(q)
 
@@ -942,6 +962,9 @@ def main() -> int:
         return 0
     try:
         desktop = None if args.once else desktop_direct.from_environment(ROOT)
+        questions = ask_router.TARGETS[ask_router.current_target(ROOT)]
+        ask_router.target_from_environment()      # a typo stops the start even with a bound chat
+        refuse({})                                # so does a malformed PREVIEW_ALLOW_ORIGINS
     except ValueError as exc:
         print(f"preview: {exc}", file=sys.stderr)
         return 2
@@ -985,7 +1008,7 @@ def main() -> int:
     url = f"http://{args.host}:{port}/"
     (out / "url").write_text(url + "\n")
     print(f"preview: {url}\n  open it in any browser (remote: ssh -L {port}:127.0.0.1:{port} <host>)\n"
-          f"  questions go to the project's OpenCode session; queue: {out / 'questions.jsonl'}", flush=True)
+          f"  questions go to the project's {questions} session; queue: {out / 'questions.jsonl'}", flush=True)
     if desktop:
         print(f"  dictation and Ctrl-click: direct, on {desktop.host} over ssh", flush=True)
     if args.idle_exit > 0:

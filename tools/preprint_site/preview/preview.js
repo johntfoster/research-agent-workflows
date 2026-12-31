@@ -86,6 +86,7 @@
   panel.innerHTML = `
     <blockquote class="pa-quote"></blockquote>
     <div class="pa-where"></div>
+    <div class="pa-where pa-target"></div>
     <textarea rows="3" placeholder="Your question about this passage (Enter sends, Shift+Enter new line, Esc closes)"></textarea>
     <div class="pa-row"><button type="button" class="pa-send">Send to agent</button>
       <button type="button" class="pa-cancel">Cancel</button>
@@ -93,7 +94,19 @@
   document.body.appendChild(panel);
   const quote = panel.querySelector(".pa-quote"), where = panel.querySelector(".pa-where");
   const box = panel.querySelector("textarea"), note = panel.querySelector(".pa-note");
+  const aim = panel.querySelector(".pa-target");
   let pending = null;
+
+  // Name the chat the question will go to, or why it would stay queued.
+  async function showTarget() {
+    const mine = pending;
+    aim.textContent = "To: …";
+    let t;
+    try { t = await (await fetch("/__target")).json(); } catch (e) { t = { error: "the preview server did not answer" }; }
+    if (pending !== mine) return;
+    aim.textContent = t.error ? `To: ${t.app || "nobody yet"} (${t.error})` : `To: ${t.app}, “${t.title}”`;
+    aim.title = t.session || "";
+  }
 
   // The selected text with soft hyphens from the line breaking removed and
   // typeset formulas replaced by their TeX source.
@@ -192,6 +205,7 @@
     button.hidden = true;
     box.value = "";
     box.focus();
+    showTarget();
   }
   button.addEventListener("click", openPanel);
   function closePanel() { cancelDictation(); panel.hidden = true; pending = null; box.value = ""; note.textContent = ""; }
@@ -251,7 +265,10 @@
         dictateRequest("cancel").catch(() => {});
         throw new Error("The desktop did not answer; dictation cancelled");
       }
-      if (!s) throw new Error("Hex did not answer; is the hex-dictate desktop plugin installed and Hex running?");
+      if (!s) {
+        throw new Error("No dictation: this preview relies on the OpenCode desktop plugin hex-dictate, and no plugin "
+          + "answered. Type here or start Hex yourself; in a browser, use PREVIEW_DESKTOP_ROUTE=direct");
+      }
       if (s.state === "error") throw new Error("Hex: " + s.error);
       if (!dictation) return;                       // cancelled meanwhile
       dictation.phase = "listening";
@@ -259,6 +276,7 @@
     } catch (e) {
       if (DIRECT && dictation !== mine) return;
       dictation = null; setMic(false); note.textContent = e.message;
+      if (!panel.hidden) box.focus();               // text typed by Hex itself still lands here
     }
   }
   // Finish the recording and insert the transcript at the cursor.
@@ -324,6 +342,7 @@
 
   async function send() {
     if (!pending) return;
+    if (dictation && dictation.phase === "starting") cancelDictation();     // typed text need not wait for Hex
     if (dictation) {               // Enter while dictating finishes the dictation; a second Enter sends
       if (dictation.phase === "listening") stopDictation();
       return;
@@ -332,16 +351,18 @@
     try {
       const res = await fetch("/__ask", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...pending, question: box.value }) });
+      if (res.status === 403) { note.textContent = "Not sent: " + (await res.json()).error; return; }
       if (!res.ok) throw new Error(res.status);
       const q = await res.json();
       const loc = q.source ? ` (${q.source.file}:${q.source.lines[0]})` : "";
+      const app = q.target === "openclaw" ? "OpenClaw" : "OpenCode";
       if (q.delivery && q.delivery.delivered) {
         closePanel();
-        showToast(`Question #${q.id}${loc} queued in OpenCode session ${q.delivery.session}${q.delivery.created ? " (new)" : ""}.`);
+        showToast(`Question #${q.id}${loc} queued in ${app} session ${q.delivery.session}${q.delivery.created ? " (new)" : ""}.`);
       } else {
         const copied = await copy(q.prompt);
         closePanel();
-        showToast(`Question #${q.id}${loc} saved; OpenCode not reached (${(q.delivery && q.delivery.error) || "unknown"}). `
+        showToast(`Question #${q.id}${loc} saved, not delivered to ${app} (${(q.delivery && q.delivery.error) || "unknown"}). `
           + `It is retried with the next question${copied ? "; prompt copied to the clipboard" : ""}.`);
       }
     } catch (e) {

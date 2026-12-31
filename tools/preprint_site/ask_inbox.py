@@ -3,7 +3,8 @@
 
 The preview appends each question to .agent-runtime/preview/questions.jsonl with
 the selected passage, its TeX source location, section, nearest equation and
-page/anchor, and queues it in the project's OpenCode session (ask_router.py).
+page/anchor, and queues it in the project's OpenCode session or OpenClaw chat
+(ask_router.py).
 This script is the fallback view of that file, for any agent or person:
 
   python3 .agent/shared/tools/preprint_site/ask_inbox.py          # print undelivered questions, mark them read
@@ -46,7 +47,10 @@ def take(path: Path, mark: bool, everything: bool = False) -> list[dict]:
 def render(rows: list[dict]) -> str:
     parts = []
     for r in rows:
-        parts.append(f"[preview question {r['id']}, asked {r['time']}]\n{r['prompt'].rstrip()}")
+        note = ""
+        if r.get("openclaw") and not r.get("message"):      # sent, but the outcome was never confirmed
+            note = f"\n(may already have arrived in OpenClaw session {r['openclaw'].get('key')}; check there first)"
+        parts.append(f"[preview question {r['id']}, asked {r['time']}]{note}\n{r['prompt'].rstrip()}")
     return "\n\n".join(parts)
 
 

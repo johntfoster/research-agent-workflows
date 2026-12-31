@@ -154,8 +154,8 @@ It writes only under `.agent-runtime/preview/`; `site/manuscript/` is untouched.
 - Ask: selecting text shows an Ask button. The question, the passage (formulas
   as TeX, line-break hyphens removed), its TeX source lines, section and
   preceding equation go to `.agent-runtime/preview/questions.jsonl`, and the
-  preview server queues each question in the project's live OpenCode session
-  (`ask_router.py`, preprint-preview skill). Agents can also read
+  preview server queues each question in the project's live OpenCode session, or its OpenClaw
+  chat when so configured (`ask_router.py`, preprint-preview skill). Agents can also read
   queued questions with `ask_inbox.py` (`--peek`, `--all`, `--json`). Ask is
   local only: the published site never contains it.
 

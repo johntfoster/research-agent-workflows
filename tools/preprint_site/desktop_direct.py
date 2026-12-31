@@ -14,6 +14,8 @@ never tracked):
                             e.g. "foot" or "gnome-terminal --" (default: the first one found)
   PREVIEW_SERVER_HOST       ssh destination of this server, from the desktop (default: its host name)
   PREVIEW_ALLOW_HOSTS       further names, comma separated, the page may be opened under
+  PREVIEW_ALLOW_ORIGINS     exact origins (https://name:port), comma separated, whose proxy
+                            rewrites Host, such as an OpenClaw portal's
   PREVIEW_EDITOR            as for the plugin route
 
 What the page can influence: one of three fixed dictation actions, and which existing TeX
@@ -153,12 +155,30 @@ def source_file(root: Path, file: str, line: int) -> tuple[Path, int]:
     return path, line
 
 
-def same_site(headers, allowed: set[str]) -> str:
+def names(value: str) -> set[str]:
+    return {v.strip().lower() for v in value.split(",") if v.strip()}
+
+
+def clean_origin(url: str) -> str:
+    """scheme://host[:port] of an address, as browsers send it; path, query and token are dropped."""
+    try:
+        u = urlsplit(url.strip())
+        host, port = (u.hostname or ""), u.port
+    except ValueError:
+        host = ""
+    if not host or u.scheme not in ("http", "https") or not re.fullmatch(r"[a-z0-9.:-]+", host):
+        raise ValueError("an origin must look like https://name:port")
+    host = f"[{host}]" if ":" in host else host
+    return f"{u.scheme}://{host}" + (f":{port}" if port and port != {"http": 80, "https": 443}[u.scheme] else "")
+
+
+def same_site(headers, allowed: set[str], origins: set[str] = frozenset()) -> str:
     """'' when the request comes from the preview's own page, else why it is refused.
 
     The direct route can turn on a microphone, so another web page must not reach it: a
     cross-site POST carries a foreign Origin, and a public name rebound to this address
-    shows in Host. Addresses, localhost and names without a dot cannot be rebound."""
+    shows in Host. Addresses, localhost and names without a dot cannot be rebound.
+    `origins`: exact origins of a proxy that sends its own Host, such as an OpenClaw portal."""
     host = (headers.get("Host") or "").strip().lower()
     try:
         name = urlsplit("//" + host).hostname or ""
@@ -172,8 +192,8 @@ def same_site(headers, allowed: set[str]) -> str:
     if not known:
         return f"the preview does not accept the host name {name or '(none)'}; add it to PREVIEW_ALLOW_HOSTS"
     origin = headers.get("Origin")
-    if origin is not None and urlsplit(origin).netloc.lower() != host:
-        return "request from another site"
+    if origin is not None and origin not in origins and urlsplit(origin).netloc.lower() != host:
+        return f"request from another site ({origin[:100]}); for an OpenClaw portal, run start_preview.py --portal URL"
     return ""
 
 
@@ -194,7 +214,7 @@ class DirectDesktop:
             if not HOST.fullmatch(value):
                 raise ValueError(f"{name} must be an ssh destination (host or user@host), not {value!r}")
         self.terminal = shlex.split(terminal)
-        self.allowed = {h.strip().lower() for h in allow_hosts.split(",") if h.strip()}
+        self.allowed = names(allow_hosts)
         self.lock = threading.Lock()
         self.current: dict = {}
         self.jobs: queue.Queue = queue.Queue(maxsize=6)
