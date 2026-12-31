@@ -3,6 +3,8 @@
 // and "Ask": select text, type a question, and it is queued for the agent.
 (() => {
   "use strict";
+  // watch.py marks its script tag when it drives the desktop itself (PREVIEW_DESKTOP_ROUTE=direct).
+  const DIRECT = !!document.currentScript && document.currentScript.dataset.desktop === "direct";
   const KEY = "preview-scroll:" + location.pathname;
   const MARKED = location.pathname === "/marked" || location.pathname.startsWith("/marked/");
   let version = null, markedVersion = null;
@@ -198,6 +200,7 @@
   // Hex's API is closed to web pages, so the page posts /__dictate to the preview server and
   // the hex-dictate desktop plugin runs `hex dictation start` / `stop --print` there, writing
   // the state and transcript back for GET /__dictate (see the preprint-preview skill).
+  // In direct mode the server runs hex itself, over ssh, behind the same two requests.
   const mic = panel.querySelector(".pa-mic");
   mic.hidden = false;
   let dictation = null;          // { phase: "starting" | "listening" | "stopping", id }
@@ -211,11 +214,14 @@
   setMic(false);
   async function dictateRequest(action) {
     const res = await fetch("/__dictate", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }) });
+      body: JSON.stringify({ action }), keepalive: DIRECT });
+    const req = DIRECT ? await res.json().catch(() => ({})) : null;
+    if (req && req.error) throw new Error("Dictation: " + req.error);
     if (!res.ok) throw new Error("preview server " + res.status);
-    return (await res.json()).id;
+    return req || await res.json();
   }
-  // Wait until the plugin reports request `id` in one of `states`; null on timeout.
+  // Wait until the plugin (or, in direct mode, the server) reports request `id` in one of
+  // `states`; null on timeout.
   async function dictateAwait(id, states, ms) {
     for (const end = Date.now() + ms; Date.now() < end; await pause(250)) {
       try {
@@ -234,42 +240,57 @@
   }
   async function startDictation() {
     if (dictation) return;
-    dictation = { phase: "starting" };
+    const mine = dictation = { phase: "starting" };
     setMic(true); note.textContent = "starting Hex…";
     try {
-      const id = dictation.id = await dictateRequest("start");
-      const s = await dictateAwait(id, ["listening", "error"], 6000);
+      const req = await dictateRequest("start");
+      const id = mine.id = req.id;
+      const s = await dictateAwait(id, ["listening", "error"], req.wait_ms || 6000);
+      if (DIRECT && dictation !== mine) return;     // cancelled meanwhile
+      if (!s && DIRECT) {
+        dictateRequest("cancel").catch(() => {});
+        throw new Error("The desktop did not answer; dictation cancelled");
+      }
       if (!s) throw new Error("Hex did not answer; is the hex-dictate desktop plugin installed and Hex running?");
       if (s.state === "error") throw new Error("Hex: " + s.error);
       if (!dictation) return;                       // cancelled meanwhile
       dictation.phase = "listening";
       note.textContent = "Hex is listening; click ■ or press Alt+M to finish";
     } catch (e) {
+      if (DIRECT && dictation !== mine) return;
       dictation = null; setMic(false); note.textContent = e.message;
     }
   }
   // Finish the recording and insert the transcript at the cursor.
   async function stopDictation() {
     if (!dictation || dictation.phase !== "listening") return;
+    const mine = dictation;
     dictation.phase = "stopping";
     note.textContent = "transcribing…";
     try {
-      const id = await dictateRequest("stop");
-      const s = await dictateAwait(id, ["done", "no-speech", "error"], 80000);
+      const req = await dictateRequest("stop");
+      const s = await dictateAwait(req.id, ["done", "no-speech", "error"], req.wait_ms || 80000);
+      if (DIRECT && dictation !== mine) return;     // the box was closed: drop the text
       if (!s) note.textContent = "Hex did not return a transcript";
       else if (s.state === "done") { insertText(s.text); note.textContent = ""; }
       else note.textContent = s.state === "no-speech" ? "Hex heard no speech" : "Hex: " + s.error;
     } catch (e) {
       note.textContent = e.message;
     } finally {
-      dictation = null; setMic(false); box.focus();
+      if (!DIRECT || dictation === mine) { dictation = null; setMic(false); box.focus(); }
     }
   }
   function cancelDictation() {
     if (!dictation) return;
     dictation = null; setMic(false);
-    dictateRequest("cancel").catch(() => {});
+    const sent = dictateRequest("cancel");
+    if (!DIRECT) { sent.catch(() => {}); return; }
+    sent.then((req) => dictateAwait(req.id, ["cancelled", "error"], req.wait_ms))
+      .then((s) => { if (s && s.state === "error") throw new Error(s.error); })
+      .catch((e) => showToast("Hex may still be recording: " + e.message));
   }
+  // A page that closes or reloads leaves no recording running.
+  if (DIRECT) window.addEventListener("pagehide", cancelDictation);
   function toggleDictation() {
     if (!dictation) startDictation();
     else if (dictation.phase === "listening") stopDictation();
@@ -348,7 +369,8 @@
   });
   // ---- Ctrl-click (Cmd-click): open the TeX source of a word or equation in the editor.
   // The server locates it and the OpenCode desktop plugin tex-source-open opens the file
-  // at that line in the session's side panel. Links keep their own Ctrl-click.
+  // at that line in the session's side panel; in direct mode the server opens a terminal
+  // window with the editor on the desktop. Links keep their own Ctrl-click.
   const SKIP = ".hy, .marginnote, .sidenote, .note, .diffdel, .diffdel-block, mjx-container, #preview-review, #preview-ask";
   function plainText(range) {
     const frag = range.cloneContents();
@@ -382,10 +404,12 @@
     if (!payload) return;
     ev.preventDefault();
     payload.view = MARKED ? "marked" : "clean";
+    if (DIRECT) showToast("Opening the source…");
     try {
       const r = await fetch("/__open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       const req = await r.json();
-      showToast(req.located ? `Opening ${req.file}:${req.line}` : "Could not find this passage in the TeX sources");
+      if (req.error) showToast(`Could not open ${req.file ? req.file + ":" + req.line : "the source"}: ${req.error}`);
+      else showToast(req.located ? `Opening ${req.file}:${req.line}` : "Could not find this passage in the TeX sources");
     } catch (e) {
       showToast("could not reach the preview server: " + e.message);
     }

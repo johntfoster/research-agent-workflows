@@ -219,6 +219,58 @@ or not approved on the desktop machine, or the window shows no session of this
 paper.
 Links keep their own Ctrl-click.
 
+This is the plugin route, the default. For a page in an ordinary browser, use the
+direct route below.
+
+## Dictation and Ctrl-click without OpenCode (direct route)
+
+`PREVIEW_DESKTOP_ROUTE` in the watcher's environment selects who acts on the
+microphone and on Ctrl-click:
+
+- `plugin` (default): the OpenCode desktop plugins, as described in this skill.
+- `direct`: the preview server itself, over SSH to the desktop machine. It works
+  from any browser there with no OpenCode running. The server then writes no
+  `open-request.json` or `dictate-request.json`, so an installed plugin never
+  acts on the same click.
+
+```
+PREVIEW_DESKTOP_ROUTE=direct PREVIEW_DESKTOP_HOST=<desktop> PREVIEW_EDITOR=<full path of nvim> \
+  T/start_preview.py
+```
+
+| Variable | Meaning |
+|---|---|
+| `PREVIEW_DESKTOP_HOST` | ssh destination of the desktop, from the server (required) |
+| `PREVIEW_SERVER_HOST` | ssh destination of the server, from the desktop (default: the server's host name) |
+| `PREVIEW_DESKTOP_TERMINAL` | terminal command that takes a program, e.g. `foot` or `gnome-terminal --` (default: the first of kitty, foot, alacritty, gnome-terminal, xterm) |
+| `PREVIEW_DESKTOP_HEX` | Hex program (default: `hex` on the desktop's `PATH` or in `~/.local/bin`) |
+| `PREVIEW_ALLOW_HOSTS` | extra names, comma separated, the page may be opened under |
+| `PREVIEW_EDITOR` | the editor on the server, as above; `PREVIEW_OPEN_IN` is ignored |
+
+Never write these values into a tracked file: they describe one person's machines.
+A running watcher keeps its route, so run `T/start_preview.py --stop` before
+changing it. `/__state` shows `"desktop": "direct"` in this route.
+
+- **Needs:** key-based ssh from the server to the desktop without a prompt; ssh
+  from the desktop back to the server (a prompt appears in the new window); a
+  Linux desktop with a graphical session; Hex running there.
+- **Dictation:** the server runs `hex dictation start`, `stop --print` and
+  `cancel`. Closing the box, or closing or reloading the page, cancels a
+  recording. A start that times out is cancelled too.
+- **Ctrl-click:** a new terminal window on the desktop connects to the server and
+  runs the editor on the file there. It stays open with the message if the
+  connection or the editor fails.
+- **Errors** appear in the box or the toast: desktop not reachable, no answer in
+  time, Hex not running, no graphical session, terminal or editor not found.
+- **Access:** dictation and Ctrl-click are refused for requests from other sites
+  and for host names with a dot that `PREVIEW_ALLOW_HOSTS` does not list (needed
+  behind an HTTPS proxy name; addresses and short names work). Anyone who can
+  open the page can still start Hex and open editor windows, so keep the address
+  private.
+
+Ask itself still delivers to OpenCode; with no OpenCode server the question stays
+queued and the prompt is copied.
+
 ## Questions from the preview
 
 Selecting text in the preview and pressing Enter (or the Ask button) opens a
@@ -249,7 +301,8 @@ dictating finishes the dictation; closing the box cancels it. Install the
 plugin with `install_desktop_plugins.py`, as for Ctrl-click above, and
 approve its `process` and `server-write` capabilities; Hex must be running there with `hex` on the app's
 `PATH` (or in `~/.local/bin`). "Hex did not answer" in the box means the plugin
-is not installed, not approved or not running in a window of this paper.
+is not installed, not approved or not running in a window of this paper. With
+`PREVIEW_DESKTOP_ROUTE=direct` no plugin is involved (see above).
 
 In OpenCode the question arrives as a queued user message that begins
 "PREVIEW QUESTION"; answer it like any user message. A question that could not

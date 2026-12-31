@@ -37,6 +37,10 @@ word (by the words around it) or the equation's \\label in the TeX sources and w
 opencode-plugins/tex-source-open watches and opens at that line in the session's
 side panel.
 
+That plugin and hex-dictate (the Ask box's microphone) need the OpenCode desktop app.
+With PREVIEW_DESKTOP_ROUTE=direct the server does both over SSH instead, for a page in
+any browser, and writes neither request file (desktop_direct.py lists the settings).
+
 With a diff baseline (--baseline <ref>, or research-project.yml review.baseline)
 the server also serves a marked copy under /marked/ (review_diff.py: latexdiff
 through the same tex4ht pipeline), rebuilt after each clean rebuild; the page
@@ -67,6 +71,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_direct  # noqa: E402
 from siteconfig import CONFIG, ROOT, SITE, TOOLS  # noqa: E402
 
 PREVIEW_ASSETS = TOOLS / "preview"
@@ -556,11 +561,8 @@ def open_command(file: str, line: int) -> str:
     return " ".join(shlex.quote(a) for a in open_argv(file, line))
 
 
-def record_open(out: Path, payload: dict) -> dict:
-    """Locate a Ctrl-clicked word or label in the TeX sources and post an open request.
-
-    PREVIEW_OPEN_IN chooses where the desktop plugin opens it: "terminal" (default; the
-    editor of open_editor in a new terminal of the session) or "panel" (the app's file view)."""
+def located_request(payload: dict) -> dict:
+    """An open request for a Ctrl-clicked word or label, with its source line when found."""
     label = str(payload.get("label", ""))[:200]
     loc = locate_label(label) if label else None
     if loc is None:
@@ -568,13 +570,33 @@ def record_open(out: Path, payload: dict) -> dict:
                           str(payload.get("after", ""))[:2000])
     req = {"id": uuid.uuid4().hex[:8], "time": dt.datetime.now().isoformat(timespec="seconds"),
            "epoch_ms": int(time.time() * 1000), "located": loc is not None}
-    if loc:
-        req.update(loc)
+    return {**req, **(loc or {})}
+
+
+def open_direct(desktop: desktop_direct.DirectDesktop, payload: dict) -> dict:
+    """Locate a Ctrl-click and open it on the desktop over SSH; posts nothing for the plugin."""
+    req = located_request(payload)
+    if req["located"]:
+        try:
+            desktop.open(req["file"], req["line"], shlex.split(open_editor()))
+            req["opened"] = True
+        except (desktop_direct.DesktopError, ValueError, OSError) as exc:
+            req.update(opened=False, error=str(exc))
+    return req
+
+
+def record_open(out: Path, payload: dict) -> dict:
+    """Locate a Ctrl-clicked word or label in the TeX sources and post an open request.
+
+    PREVIEW_OPEN_IN chooses where the desktop plugin opens it: "terminal" (default; the
+    editor of open_editor in a new terminal of the session) or "panel" (the app's file view)."""
+    req = located_request(payload)
+    if req["located"]:
         where = os.environ.get("PREVIEW_OPEN_IN", "terminal").strip().lower()
         req["open_in"] = "panel" if where == "panel" else "terminal"
         if req["open_in"] == "terminal":
-            req["argv"] = open_argv(loc["file"], loc["line"])
-            req["command"] = open_command(loc["file"], loc["line"])
+            req["argv"] = open_argv(req["file"], req["line"])
+            req["command"] = open_command(req["file"], req["line"])
         out.mkdir(parents=True, exist_ok=True)
         tmp = open_request_file(out).with_suffix(".tmp")
         tmp.write_text(json.dumps(req) + "\n")
@@ -684,7 +706,9 @@ def deliver(qid: str) -> dict:
 
 # ---------------------------------------------------------------- serving
 
-def make_handler(builder: Builder, out: Path):
+def make_handler(builder: Builder, out: Path, desktop: desktop_direct.DirectDesktop | None = None):
+    inject = INJECT.replace("<script ", '<script data-desktop="direct" ') if desktop else INJECT
+
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(out / "site"), **kw)
@@ -720,21 +744,25 @@ def make_handler(builder: Builder, out: Path):
             if path == "/marked" or path.startswith("/marked/"):
                 return self.marked(path[len("/marked"):] or "/")
             if path == "/__dictate":
+                if desktop:
+                    refused = desktop_direct.same_site(self.headers, desktop.allowed)
+                    return self.json({"error": refused}, 403) if refused else self.json(desktop.state())
                 return self.json(dictate_state(out))
             if path == "/__state":
-                return self.json({**builder.state, "root": str(ROOT), "baseline": builder.baseline})
+                return self.json({**builder.state, "root": str(ROOT), "baseline": builder.baseline,
+                                  **({"desktop": "direct"} if desktop else {})})
             if not (out / "site").exists():
                 page = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Preview</title></head>"
                         "<body style='font:15px system-ui;margin:3em'><p>Building the first preview "
                         "from the PDF build; this page reloads when it is ready.</p></body></html>")
-                return self.send_bytes(page.replace("</body>", INJECT + "</body>").encode(),
+                return self.send_bytes(page.replace("</body>", inject + "</body>").encode(),
                                        "text/html; charset=utf-8")
             target = Path(self.translate_path(path))
             if target.is_dir():
                 target = target / "index.html"
             if target.suffix == ".html" and target.is_file():
                 html = target.read_text(errors="replace")
-                html = html.replace("</body>", INJECT + "</body>", 1) if "</body>" in html else html + INJECT
+                html = html.replace("</body>", inject + "</body>", 1) if "</body>" in html else html + inject
                 return self.send_bytes(html.encode(), "text/html; charset=utf-8")
             return super().do_GET()
 
@@ -744,7 +772,7 @@ def make_handler(builder: Builder, out: Path):
                 msg = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Marked view</title></head>"
                        "<body style='font:15px system-ui;margin:3em'><p>The marked view is being built "
                        "(or no baseline is set); this page reloads when it is ready.</p></body></html>")
-                return self.send_bytes(msg.replace("</body>", INJECT + "</body>").encode(),
+                return self.send_bytes(msg.replace("</body>", inject + "</body>").encode(),
                                        "text/html; charset=utf-8")
             if rest.endswith("/"):
                 rest += "index.html"
@@ -753,7 +781,7 @@ def make_handler(builder: Builder, out: Path):
                 return self.send_error(404)
             if target.suffix == ".html":
                 html = target.read_text(errors="replace")
-                html = html.replace("</body>", INJECT + "</body>", 1) if "</body>" in html else html + INJECT
+                html = html.replace("</body>", inject + "</body>", 1) if "</body>" in html else html + inject
                 return self.send_bytes(html.encode(), "text/html; charset=utf-8")
             ctype = self.guess_type(str(target))
             return self.send_bytes(target.read_bytes(), ctype)
@@ -767,16 +795,26 @@ def make_handler(builder: Builder, out: Path):
             size = int(self.headers.get("Content-Length", 0))
             if size > 64_000:
                 return self.send_error(413)
+            body = self.rfile.read(size)
+            if desktop and self.path != "/__ask":
+                refused = desktop_direct.same_site(self.headers, desktop.allowed)
+                if not refused and self.headers.get_content_type() != "application/json":
+                    refused = "not a JSON request"        # a form post needs no permission across sites
+                if refused:
+                    return self.json({"error": refused}, 403)
             try:
-                payload = json.loads(self.rfile.read(size) or b"{}")
+                payload = json.loads(body or b"{}")
             except json.JSONDecodeError:
                 return self.send_error(400)
+            if not isinstance(payload, dict):
+                return self.send_error(400)
             if self.path == "/__dictate":
-                return self.json(record_dictate(out, payload))
+                return self.json(desktop.dictate(payload) if desktop else record_dictate(out, payload))
             if self.path == "/__open":
-                req = record_open(out, payload)
+                req = open_direct(desktop, payload) if desktop else record_open(out, payload)
                 if req["located"]:
-                    print(f"[{req['time'][11:]}] open {req['file']}:{req['line']}", flush=True)
+                    print(f"[{req['time'][11:]}] open {req['file']}:{req['line']}"
+                          + (f" failed: {req['error']}" if req.get("error") else ""), flush=True)
                 return self.json(req)
             q = record_question(out, payload)
             q["delivery"] = deliver(q["id"])
@@ -791,11 +829,11 @@ def make_handler(builder: Builder, out: Path):
             ctype = {".js": "text/javascript", ".css": "text/css", ".json": "application/json"}.get(f.suffix, "application/octet-stream")
             return self.send_bytes(f.read_bytes(), ctype + "; charset=utf-8")
 
-        def json(self, obj):
-            return self.send_bytes(json.dumps(obj).encode(), "application/json")
+        def json(self, obj, status: int = 200):
+            return self.send_bytes(json.dumps(obj).encode(), "application/json", status)
 
-        def send_bytes(self, data: bytes, ctype: str):
-            self.send_response(200)
+        def send_bytes(self, data: bytes, ctype: str, status: int = 200):
+            self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -902,6 +940,11 @@ def main() -> int:
         request_file(out).write_text(dt.datetime.now().isoformat(timespec="seconds") + "\n")
         print("preview rebuild requested" + (" and hold released" if args.release else ""))
         return 0
+    try:
+        desktop = None if args.once else desktop_direct.from_environment(ROOT)
+    except ValueError as exc:
+        print(f"preview: {exc}", file=sys.stderr)
+        return 2
     builder = Builder(out, args.build_pdf)
     builder.baseline = review_baseline(args.baseline)
     builder.annotations = review_annotations(args.annotations) if builder.baseline else None
@@ -931,7 +974,7 @@ def main() -> int:
     server = None
     for port in range(args.port, args.port + 20):     # the next free port if this one is taken
         try:
-            server = http.server.ThreadingHTTPServer((args.host, port), make_handler(builder, out))
+            server = http.server.ThreadingHTTPServer((args.host, port), make_handler(builder, out, desktop))
             break
         except OSError:
             continue
@@ -943,6 +986,8 @@ def main() -> int:
     (out / "url").write_text(url + "\n")
     print(f"preview: {url}\n  open it in any browser (remote: ssh -L {port}:127.0.0.1:{port} <host>)\n"
           f"  questions go to the project's OpenCode session; queue: {out / 'questions.jsonl'}", flush=True)
+    if desktop:
+        print(f"  dictation and Ctrl-click: direct, on {desktop.host} over ssh", flush=True)
     if args.idle_exit > 0:
         print(f"  stops after {args.idle_exit:g} min with no preview page open (--idle-exit)", flush=True)
         threading.Thread(target=idle_exit, args=(builder, server, args.idle_exit), daemon=True).start()
