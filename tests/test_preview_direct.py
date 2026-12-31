@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -63,11 +64,28 @@ EDITOR = r"""#!/bin/bash
 SYSTEMCTL = "#!/bin/bash\necho WAYLAND_DISPLAY=wayland-7\necho \"XDG_CURRENT_DESKTOP=\\$'odd value'\"\n"
 
 
+# The tests talk to loopback only: never through a proxy from the environment.
+DIRECT_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def marked_processes(marker: str) -> list[int]:
+    """Live processes started with `marker` (NAME=value) in their environment, except this one."""
+    found = []
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            if int(d.name) != os.getpid() and marker.encode() in (d / "environ").read_bytes().split(b"\0"):
+                found.append(int(d.name))
+        except OSError:              # gone meanwhile, or another user's
+            pass
+    return found
+
+
 class Bench(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="pd")
         self.addCleanup(tmp.cleanup)
         self.fake = Path(tmp.name)
+        self.addCleanup(self.sweep)               # before the directory is removed
         self.bin = self.fake / "bin"
         self.bin.mkdir()
         for name, text in {"ssh": SSH, "hex": HEX, "kitty": TERMINAL, "myterm": TERMINAL, "myed": EDITOR,
@@ -83,9 +101,24 @@ class Bench(unittest.TestCase):
         old = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         os.environ.update(self.vars)
-        for name in ("WAYLAND_DISPLAY", "DISPLAY"):
-            os.environ.pop(name, None)
+        for name in list(os.environ):             # the watcher and the stand-ins inherit this
+            if name in ("WAYLAND_DISPLAY", "DISPLAY") or name.lower().endswith("_proxy"):
+                del os.environ[name]
         self.addCleanup(lambda: [s.close() for s in self.sockets])
+
+    def sweep(self):
+        """End every process of this test, in whatever session or group (ssh and the terminal
+        get their own), and wait until none is left. All of them inherit this test's FAKE."""
+        end = time.time() + 10
+        while left := marked_processes(f"FAKE={self.fake}"):
+            if time.time() > end:
+                self.fail(f"processes outlived the test: {left}")
+            for pid in left:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.02)
 
     def display(self, name):
         s = socket.socket(socket.AF_UNIX)
@@ -230,9 +263,11 @@ class DirectRouteTests(Bench):
         self.assertIn("busy", self.wait(d, late["id"])["error"])
         self.assertLess(time.time() - t0, 6)
         self.assertEqual(sum("'start'" in c[-1] for c in self.calls()), 1)
-        for _ in range(12):
-            res = d.dictate({"action": "cancel"})
-        self.assertIn("busy", res["error"])                 # the queue is bounded
+        # The queue is bounded: six wait, and the worker may take one or two during the loop.
+        results = [d.dictate({"action": "cancel"}) for _ in range(12)]
+        refused = [r["error"] for r in results if "error" in r]
+        self.assertGreaterEqual(len(refused), 4)
+        self.assertTrue(all("busy" in e for e in refused), refused)
 
     # ---- Ctrl-click
     def test_open_runs_the_editor_through_both_login_shells(self):
@@ -333,8 +368,8 @@ class DirectServerTests(Bench):
     def serve(self):
         port = free_port()
         p = subprocess.Popen([sys.executable, str(TOOLS / "watch.py"), "--port", str(port)], cwd=self.root, env=self.env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: (p.terminate(), p.wait(timeout=10)))
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(self.stop, p)
         self.url = f"http://127.0.0.1:{port}"
         for _ in range(100):
             try:
@@ -343,17 +378,26 @@ class DirectServerTests(Bench):
                 time.sleep(0.1)
         self.fail("watcher did not answer")
 
+    def stop(self, p):
+        """Stop the watcher's process group, then whatever it started elsewhere; the paper goes next."""
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        p.wait(timeout=10)
+        self.sweep()
+
     def get(self, path):
-        return json.load(urllib.request.urlopen(self.url + path, timeout=5))
+        return json.load(DIRECT_HTTP.open(self.url + path, timeout=5))
 
     def post(self, path, payload, **headers):
         req = urllib.request.Request(self.url + path, method="POST", data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json", **headers})
-        return json.load(urllib.request.urlopen(req, timeout=20))
+        return json.load(DIRECT_HTTP.open(req, timeout=20))
 
     def test_direct_mode_acts_once_and_posts_nothing_for_the_plugins(self):
         self.assertEqual(self.serve()["desktop"], "direct")
-        html = urllib.request.urlopen(self.url + "/", timeout=5).read().decode()
+        html = DIRECT_HTTP.open(self.url + "/", timeout=5).read().decode()
         self.assertIn('<script data-desktop="direct" src="/__preview/preview.js"', html)
         for action, state in (("start", "listening"), ("stop", "done"), ("cancel", "cancelled")):
             req = self.post("/__dictate", {"action": action})
@@ -384,7 +428,7 @@ class DirectServerTests(Bench):
         self.post("/__dictate", {"action": "start"})
         t0 = time.time()
         self.get("/__state"), self.get("/__dictate")
-        urllib.request.urlopen(self.url + "/", timeout=5).close()
+        DIRECT_HTTP.open(self.url + "/", timeout=5).close()
         self.assertLess(time.time() - t0, 2)
 
     def test_plugin_mode_never_calls_ssh(self):
@@ -395,7 +439,7 @@ class DirectServerTests(Bench):
         o = self.post("/__open", {"before": "in the", "word": "stretch", "after": "with stiffness"})
         self.assertEqual(json.loads((self.out / "open-request.json").read_text()), o)
         self.assertEqual(json.loads((self.out / "dictate-request.json").read_text()), d)
-        self.assertNotIn("data-desktop", urllib.request.urlopen(self.url + "/", timeout=5).read().decode())
+        self.assertNotIn("data-desktop", DIRECT_HTTP.open(self.url + "/", timeout=5).read().decode())
         self.assertEqual(self.calls(), [])
 
     def test_a_bad_setting_stops_the_start_with_a_message(self):
