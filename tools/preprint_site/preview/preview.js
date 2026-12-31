@@ -348,17 +348,34 @@
       if (dictation.phase === "listening") stopDictation();
       return;
     }
-    note.textContent = "sending…";
+    // Delivery takes seconds: close at once, so that a second Enter cannot send a second copy.
+    const asked = pending, question = box.value, top = panel.style.top;
+    closePanel();
+    window.getSelection()?.removeAllRanges();      // nor reopen the box on the same passage
+    showToast("Sending the question…", 60000);
+    // Not sent: give the text back, unless another question is being written meanwhile.
+    const giveBack = async (why) => {
+      if (panel.hidden) {
+        toast.hidden = true;
+        pending = asked; quote.textContent = asked.text;
+        where.textContent = [asked.section && "Section: " + asked.section, asked.equation && "After equation " + asked.equation].filter(Boolean).join(" · ");
+        panel.style.top = top; panel.hidden = false; button.hidden = true;
+        box.value = question; note.textContent = why; box.focus();
+      } else {
+        const copied = await copy(question);
+        box.focus();
+        showToast(`${why}. Your question: “${question}”${copied ? " (copied to the clipboard)" : ""}`, 60000);
+      }
+    };
     try {
       const res = await fetch("/__ask", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...pending, question: box.value }) });
-      if (res.status === 403) { note.textContent = "Not sent: " + (await res.json()).error; return; }
+        body: JSON.stringify({ ...asked, question }) });
+      if (res.status === 403) { await giveBack("Not sent: " + (await res.json()).error); return; }
       if (!res.ok) throw new Error(res.status);
       const q = await res.json();
       const loc = q.source ? ` (${q.source.file}:${q.source.lines[0]})` : "";
       const app = q.target === "openclaw" ? "OpenClaw" : "OpenCode";
       if (q.delivery && q.delivery.delivered) {
-        closePanel();
         const d = q.delivery;
         if (q.target === "openclaw") {
           showToast(`Question #${q.id}${loc} queued in OpenClaw chat “${d.title || d.session}”`
@@ -366,12 +383,12 @@
         } else showToast(`Question #${q.id}${loc} queued in ${app} session ${d.session}${d.created ? " (new)" : ""}.`);
       } else {
         const copied = await copy(q.prompt);
-        closePanel();
+        if (!panel.hidden) box.focus();              // copying may have taken the focus from a new question
         showToast(`Question #${q.id}${loc} saved, not delivered to ${app} (${(q.delivery && q.delivery.error) || "unknown"}). `
           + `It is retried with the next question${copied ? "; prompt copied to the clipboard" : ""}.`, 20000);
       }
     } catch (e) {
-      note.textContent = "could not reach the preview server: " + e.message;
+      await giveBack("could not reach the preview server: " + e.message);
     }
   }
   panel.querySelector(".pa-send").addEventListener("click", send);
