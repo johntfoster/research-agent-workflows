@@ -1,3 +1,20 @@
+# v0.20.1 — Boxed equations and Greek titles in the HTML preprint
+
+- `render_manuscript.py`: `empheq` displays (boxed equations, side
+  delimiters) are staged as ordinary equations with a framed body and the
+  PDF's numbers. They used to break the tex4ht run, which lost later
+  equations, sections and labels. An unsupported inner environment stops the
+  render with a message.
+- `render_manuscript.py`: a render with TeX errors or lost labels now exits 2
+  and records `complete: false` and `missing_labels` in `meta.json`;
+  `--allow-incomplete` keeps exit 0. Papers whose render had TeX errors that
+  went unnoticed must fix them or pass the flag.
+- Inline math made only of Greek letters in `\title` becomes Unicode in the
+  page heading and title.
+- `\tag{...}` numbers with braces are read correctly from the aux file.
+- Tests: staging cases, and an end-to-end render with boxed displays and with
+  `\eqref` and math accents in captions.
+
 # v0.20.0 — One enforced standard for every paper
 
 Papers drifted: one lacked affiliations, kept its macros where the HTML
