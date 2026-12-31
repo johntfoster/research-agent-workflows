@@ -12,9 +12,16 @@ turn or terminal that started it, with its output in
 .agent-runtime/preview/watch.log and its process id in watch.pid. A watcher is
 "running" when the address in .agent-runtime/preview/url answers and reports
 this repository; a watcher for another paper on that port does not count.
+    python3 .agent/shared/tools/preprint_site/start_preview.py --follow
+                                          # send each question to the chat open now, else the one used last
+    python3 .agent/shared/tools/preprint_site/start_preview.py --save-settings
+                                          # keep this shell's PREVIEW_* settings for later starts here
+
 --session checks that the chat exists and works in this checkout, then stores it in
 route.json there. A running watcher uses it from the next question on, with no restart
-or rebuild; --unbind forgets it. Without it PREVIEW_QUESTION_TARGET decides.
+or rebuild. --follow replaces it and keeps the portal; --unbind forgets chat and portal,
+and PREVIEW_QUESTION_TARGET decides. --save-settings writes settings.json next to the log
+(private and untracked); a later start reads it, and variables set in the shell win.
 Arguments after -- go to watch.py (for example -- --build-pdf). Prints the
 address on stdout, or JSON with --json. Standard library only.
 """
@@ -39,6 +46,7 @@ import openclaw_api  # noqa: E402
 ROOT = Path(os.environ.get("PREPRINT_SITE_ROOT") or Path.cwd()).resolve()
 PREVIEW = ROOT / ".agent-runtime" / "preview"
 URL, PID, LOG = PREVIEW / "url", PREVIEW / "watch.pid", PREVIEW / "watch.log"
+SETTINGS = PREVIEW / "settings.json"
 
 
 def running() -> dict | None:
@@ -53,7 +61,36 @@ def running() -> dict | None:
     if root is not None and Path(root).resolve() != ROOT:
         return None
     return {"url": url, "status": state.get("status"), "message": state.get("message", ""),
-            "routes": bool(state.get("routes"))}
+            "routes": bool(state.get("routes")), "follow": bool(state.get("follow"))}
+
+
+def load_settings() -> None:
+    """Add the saved PREVIEW_* settings to the environment; what the shell sets wins."""
+    try:
+        saved = json.loads(SETTINGS.read_text())
+        items = [(k, v) for k, v in saved.items() if k.startswith("PREVIEW_") and isinstance(v, str)]
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, AttributeError) as exc:
+        raise SystemExit(f"start_preview: {SETTINGS} is unreadable ({exc}); correct or delete it") from None
+    for key, value in items:
+        os.environ.setdefault(key, value)
+
+
+def write_private(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as fh:
+        fh.write(json.dumps(value) + "\n")
+    tmp.replace(path)
+
+
+def save_settings() -> None:
+    """Store the PREVIEW_* settings in force; a variable set to nothing is dropped."""
+    kept = {k: v for k, v in sorted(os.environ.items()) if k.startswith("PREVIEW_") and v.strip()}
+    write_private(SETTINGS, kept)
+    print(f"saved for later starts: {', '.join(kept) or 'no settings'}", file=sys.stderr)
 
 
 def bind(args) -> None:
@@ -62,6 +99,9 @@ def bind(args) -> None:
     if state and not state["routes"]:
         raise SystemExit("start_preview: the running preview is an older version that ignores --session and "
                          "--portal; run --stop, then this command again")
+    if args.follow and state and not state["follow"]:
+        raise SystemExit("start_preview: the running preview is an older version that ignores --follow; "
+                         "run --stop, then this command again")
     root = ROOT.resolve()
     try:
         new = {} if args.unbind else dict(ask_router.route(root))
@@ -72,14 +112,15 @@ def bind(args) -> None:
             client.session_key = args.session
             s = openclaw_api.choose(client, root)       # it exists and works in this checkout
             new["session"] = s["key"]
+            new.pop("follow", None)
             print(f"questions go to OpenClaw: {openclaw_api.title(s)} ({s['key']})", file=sys.stderr)
+        elif args.follow:
+            new.pop("session", None)
+            new["follow"] = True
+            print("questions follow the OpenClaw chat open in the dashboard, else the one used last", file=sys.stderr)
     except (openclaw_api.OpenClawError, ValueError) as exc:
         raise SystemExit(f"start_preview: nothing changed: {exc}")
-    path = ask_router.route_file(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(new) + "\n")
-    tmp.replace(path)
+    write_private(ask_router.route_file(root), new)
 
 
 def pid_alive(pid: int) -> bool:
@@ -148,13 +189,24 @@ def main() -> int:
     mode.add_argument("--stop", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for the server (default 30)")
-    ap.add_argument("--session", metavar="KEY", help="send questions to this OpenClaw chat (also while running)")
+    chat = ap.add_mutually_exclusive_group()
+    chat.add_argument("--session", metavar="KEY", help="pin questions to this OpenClaw chat (also while running)")
+    chat.add_argument("--follow", action="store_true",
+                      help="send each question to the OpenClaw chat open now, else the one used last (also while running)")
     ap.add_argument("--portal", metavar="URL", help="accept the page through this OpenClaw portal address")
-    ap.add_argument("--unbind", action="store_true", help="forget the chat and portal bound earlier")
+    chat.add_argument("--unbind", action="store_true", help="forget --session, --follow and --portal")
+    ap.add_argument("--save-settings", action="store_true", help="keep this shell's PREVIEW_* settings for later starts")
     args = ap.parse_args(argv)
-    if (args.session or args.portal or args.unbind):
-        if args.stop or args.status:
-            ap.error("--session, --portal and --unbind cannot be combined with --stop or --status")
+    if not (args.stop or args.status):
+        load_settings()
+    changes = args.session or args.follow or args.portal or args.unbind
+    if (changes or args.save_settings) and (args.stop or args.status):
+        ap.error("--stop and --status cannot be combined with options that change something")
+    if args.save_settings:
+        save_settings()
+        if running():
+            print("the running preview keeps its settings until --stop and a new start", file=sys.stderr)
+    if changes:
         bind(args)
     if args.stop:
         ok = stop()

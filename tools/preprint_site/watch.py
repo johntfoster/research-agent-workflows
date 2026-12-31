@@ -686,6 +686,9 @@ def record_question(out: Path, payload: dict) -> dict:
         # The view it was asked from; the source is always located in the clean sources.
         "view": "marked" if payload.get("view") == "marked" else "clean",
     }
+    shown = payload.get("session")          # the chat the Ask box named; checked again before sending
+    if q["target"] == "openclaw" and isinstance(shown, str) and shown:
+        q["shown"] = shown[:300]
     q["source"] = locate(q["text"])
     q["prompt"] = make_prompt(q)
     out.mkdir(parents=True, exist_ok=True)
@@ -704,7 +707,8 @@ def deliver(qid: str) -> dict:
         for line in ask_router.inbox(ROOT).read_text().splitlines():     # sent by a simultaneous Ask
             q = json.loads(line) if line.strip() else {}
             if q.get("id") == qid and q.get("message"):
-                return {"id": qid, "delivered": True, "session": q["session"], "message": q["message"]}
+                return {"id": qid, "delivered": True, "session": q["session"], "message": q["message"],
+                        "title": (q.get("openclaw") or {}).get("title", "")}
         return {"delivered": False, "error": "question not found in the inbox"}
     except Exception as exc:  # noqa: BLE001 - the preview keeps serving; the question stays queued
         return {"delivered": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -767,7 +771,7 @@ def make_handler(builder: Builder, out: Path, desktop: desktop_direct.DirectDesk
                 return self.json({"error": refused}, 403) if refused else self.json(ask_router.describe_target(ROOT))
             if path == "/__state":
                 return self.json({**builder.state, "root": str(ROOT), "baseline": builder.baseline,
-                                  "routes": True,       # start_preview.py: this server reads route.json
+                                  "routes": True, "follow": True,     # start_preview.py: what this server reads in route.json
                                   **({"desktop": "direct"} if desktop else {})})
             if not (out / "site").exists():
                 page = ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Preview</title></head>"

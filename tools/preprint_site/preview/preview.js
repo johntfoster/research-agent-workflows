@@ -104,6 +104,7 @@
     let t;
     try { t = await (await fetch("/__target")).json(); } catch (e) { t = { error: "the preview server did not answer" }; }
     if (pending !== mine) return;
+    mine.session = t.session || "";              // the question goes to the chat named here
     aim.textContent = t.error ? `To: ${t.app || "nobody yet"} (${t.error})` : `To: ${t.app}, “${t.title}”`;
     aim.title = t.session || "";
   }
@@ -358,7 +359,11 @@
       const app = q.target === "openclaw" ? "OpenClaw" : "OpenCode";
       if (q.delivery && q.delivery.delivered) {
         closePanel();
-        showToast(`Question #${q.id}${loc} queued in ${app} session ${q.delivery.session}${q.delivery.created ? " (new)" : ""}.`);
+        const d = q.delivery;
+        if (q.target === "openclaw") {
+          showToast(`Question #${q.id}${loc} queued in OpenClaw chat “${d.title || d.session}”`
+            + (d.moved ? "; the chat shown in the box can no longer take it." : "."), d.moved ? 20000 : 5000);
+        } else showToast(`Question #${q.id}${loc} queued in ${app} session ${d.session}${d.created ? " (new)" : ""}.`);
       } else {
         const copied = await copy(q.prompt);
         closePanel();

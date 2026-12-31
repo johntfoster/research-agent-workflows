@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal OpenClaw client for the shared tools: list sessions and queue one message.
+"""Minimal OpenClaw client for the shared tools: find a checkout's chat and queue one message.
 
 Every call is one run of the installed CLI, `openclaw gateway call METHOD --params JSON
 --json`, started without a shell, so message text is only ever JSON data in one argument.
@@ -7,13 +7,14 @@ The CLI finds the Gateway and its credentials in its own configuration; this mod
 reads, passes or prints them. It asks for no more scope than the method needs:
 
   sessions.list   operator.read
+  system-presence operator.read
   chat.send       operator.write
 
 Settings, from the environment:
 
   PREVIEW_OPENCLAW_CLI      the openclaw program (default: openclaw on PATH)
   PREVIEW_OPENCLAW_AGENT    agent whose sessions may be used (default: react)
-  PREVIEW_OPENCLAW_SESSION  session key to use; `start_preview.py --session KEY` replaces it
+  PREVIEW_OPENCLAW_SESSION  session key to pin; start_preview.py --session or --follow replaces it
 
 Standard library only.
 """
@@ -24,10 +25,12 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 CALL_MS = 10_000            # the CLI's own wait for the Gateway
 PROCESS_SECONDS = 25        # start-up plus that wait
+PRESENCE_SECONDS = 6        # presence only improves the choice, so it may not hold it up
 MAX_PARAMS = 120_000        # Linux allows 128 KiB in one argument
 PAGE = 200
 
@@ -58,7 +61,7 @@ class Client:
             raise OpenClawError(f"{name} was not found; put it on PATH or set PREVIEW_OPENCLAW_CLI")
         self.subagent = env.get("OPENCLAW_SUBAGENT_EXEC") == "1"
 
-    def call(self, method: str, params: dict) -> dict:
+    def call(self, method: str, params: dict, seconds: float | None = None):
         data = json.dumps(params)
         if len(data) > MAX_PARAMS:
             raise OpenClawError("the question and its passage are too long to send; select less text",
@@ -67,7 +70,7 @@ class Client:
                 "--timeout", str(CALL_MS)]
         try:
             res = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                 errors="replace", timeout=PROCESS_SECONDS)
+                                 errors="replace", timeout=seconds or PROCESS_SECONDS)
         except subprocess.TimeoutExpired:
             raise OpenClawError(f"no answer from the OpenClaw Gateway to {method} in time") from None
         except OSError as exc:
@@ -76,7 +79,7 @@ class Client:
             value = json.loads(res.stdout)
         except ValueError:
             value = None
-        if res.returncode == 0 and isinstance(value, dict) and value.get("ok") is not False:
+        if res.returncode == 0 and (isinstance(value, list) or isinstance(value, dict) and value.get("ok") is not False):
             return value
         err = value.get("error") if isinstance(value, dict) else None
         if not isinstance(err, dict):       # never repeat unknown output: it is not ours to vouch for
@@ -94,13 +97,33 @@ class Client:
         while True:
             page = self.call("sessions.list", {"agentId": self.agent, "archived": False,
                                                "limit": PAGE, "offset": len(rows)})
-            got = page.get("sessions")
+            got = page.get("sessions") if isinstance(page, dict) else None
             if not isinstance(got, list):
                 raise OpenClawError("the OpenClaw session list has an unknown format")
             rows += got
             seen.update((str(s.get("key")), s) for s in got)
             if not got or not page.get("hasMore"):
                 return list(seen.values())
+
+    def open_chats(self) -> dict[str, list[tuple[str, float]]]:
+        """Session key -> (person, time of last activity) of each dashboard window showing it now.
+
+        Empty when presence is unavailable or has an unknown format. Nothing else of the
+        presence data (names, addresses, devices) leaves this function."""
+        try:
+            rows = self.call("system-presence", {}, PRESENCE_SECONDS)
+        except OpenClawError:
+            return {}
+        found: dict[str, list[tuple[str, float]]] = {}
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict) or r.get("clientId") != "openclaw-control-ui" or r.get("reason") == "disconnect":
+                continue
+            user, keys = r.get("user"), r.get("watchedSessions")
+            person = str(user.get("id") or "") if isinstance(user, dict) else ""
+            for key in keys if isinstance(keys, list) else []:
+                if isinstance(key, str):
+                    found.setdefault(key, []).append((person, number(r.get("connectionLastActivityAt"))))
+        return found
 
     def send(self, key: str, session_id: str, message: str, message_id: str) -> dict:
         """Queue `message` as its own turn after any running one.
@@ -139,7 +162,8 @@ def title(s: dict) -> str:
 def unsuitable(s: dict, agent: str, root: Path, named: bool = False) -> str:
     """Why this session may not receive the checkout's questions; empty if it may.
 
-    A chat that an agent opened for a person (a visible child) counts only when `named`."""
+    A chat that an agent opened for a person (a visible child) counts only when `named`:
+    pinned, or open in a dashboard window."""
     parts = str(s.get("key") or "").split(":")
     if parts[0] != "agent" or len(parts) < 3 or parts[1] != agent or s.get("agentId") not in (None, agent):
         return f"it does not belong to agent {agent}"
@@ -162,11 +186,49 @@ def unsuitable(s: dict, agent: str, root: Path, named: bool = False) -> str:
     return ""
 
 
-def choose(client: Client, root: Path) -> dict:
-    """The named session if there is one, else the only chat open in this checkout.
+def number(value) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
-    Raises, never guesses, when the named one does not fit or when none or several do."""
-    rows = client.sessions()
+
+def used(s: dict) -> float:
+    """When a person last used this chat, as far as the session list tells.
+
+    lastInteractionAt also moves when another session sends a message, and lastReadAt when a
+    run ends in a chat on screen. The earlier one needs a person: an agent's message to a
+    chat nobody has opened since does not make it recent."""
+    times = [number(s.get(k)) for k in ("lastInteractionAt", "lastReadAt") if s.get(k)]
+    return min(times, default=0.0)
+
+
+def owner(s: dict) -> str:
+    who = s.get("owner")
+    who = who.get("actor") if isinstance(who, dict) else s.get("createdActor")
+    return str(who.get("id") or "") if isinstance(who, dict) else ""
+
+
+def shown_now(s: dict, opened: dict) -> float | None:
+    """Last activity in a window where the chat's owner has it open; None if there is none.
+
+    A window of somebody known to be another person does not count."""
+    mine = owner(s)
+    times = [at for person, at in opened.get(s.get("key"), []) if not (mine and person and person != mine)]
+    return max(times, default=None)
+
+
+def choose(client: Client, root: Path, shown: str = "") -> dict:
+    """The chat for a question asked now, always one that works in this checkout.
+
+    `shown`, the chat the Ask box named, if it still fits; else the pinned one, which must
+    fit; else the chat open in a dashboard window, the most recently used window first; else
+    the chat a person used last. Raises when there is none."""
+    with ThreadPoolExecutor(1) as pool:
+        presence = None if shown or client.session_key else pool.submit(client.open_chats)
+        rows = client.sessions()
+        opened = presence.result() if presence else None
+    named = [s for s in rows if not unsuitable(s, client.agent, root, named=True)]
+    for s in named:
+        if s["key"] == shown:
+            return s
     if client.session_key:
         for s in rows:
             if s.get("key") == client.session_key:
@@ -176,11 +238,13 @@ def choose(client: Client, root: Path) -> dict:
                 return s
         raise OpenClawError(f"the chosen session {client.session_key} was not found among "
                             f"agent {client.agent}'s open sessions")
-    fits = [s for s in rows if not unsuitable(s, client.agent, root)]
+    if opened is None:
+        opened = client.open_chats()
+    visible = [(at, used(s), s["key"], s) for s in named if (at := shown_now(s, opened)) is not None]
+    if visible:
+        return max(visible, key=lambda v: v[:3])[3]
+    fits = [s for s in named if not unsuitable(s, client.agent, root)]
     if not fits:
-        raise OpenClawError(f"no OpenClaw chat of agent {client.agent} is open in {root}; "
+        raise OpenClawError(f"no OpenClaw chat of agent {client.agent} works in {root}; "
                             "open one in this checkout, then ask again")
-    if len(fits) > 1:
-        raise OpenClawError(f"{len(fits)} OpenClaw chats are open in {root}; choose one with "
-                            "start_preview.py --session KEY: " + ", ".join(sorted(s["key"] for s in fits)))
-    return fits[0]
+    return max(fits, key=lambda s: (used(s), s["key"]))

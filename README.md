@@ -89,7 +89,7 @@ rather than per save (`--request`, `--hold`/`--release`, settle, cap, cooldown,
 no rebuild without an open page). Selecting text there and pressing Ask sends
 the question, its TeX source lines and page anchor straight into the project's
 live OpenCode session as a queued message (`ask_router.py`, v0.12.0), or into
-its OpenClaw chat with `PREVIEW_QUESTION_TARGET=openclaw`; the preview server
+its OpenClaw chat with `start_preview.py --follow`; the preview server
 makes the call, so the browser never sees any credentials.
 
 ```sh

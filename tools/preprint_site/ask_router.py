@@ -19,15 +19,15 @@ after a timeout never adds a second copy (OpenCode returns the original item).
 Questions that could not be delivered stay "new" with the error and are retried
 on the next Ask or by running this script.
 
-With OpenClaw (tools/openclaw_api.py lists its settings), the question goes to the one
-open chat of the configured agent whose workspace is exactly this checkout. Subagents,
-automation runs, archived sessions and other checkouts do not count. With none or several
-the question stays queued with the reason; no session is guessed or created.
-`start_preview.py --session KEY` binds the preview to one chat instead (at any time, in
-route.json next to the inbox) and thereby selects OpenClaw; the bound chat must exist and
-work in this checkout. The chat is stored on the
-question before sending, so a retry after a timeout repeats the same message ID there and
-the Gateway does not run it twice.
+With OpenClaw (tools/openclaw_api.py lists its settings), each new question goes to a chat
+of the configured agent whose workspace is exactly this checkout: the one the Ask box
+showed; without it, the one open in a dashboard window now; with none open, the one a
+person used last. Subagents, automation runs, archived sessions and other checkouts never
+count, even when open. With no such chat the question stays queued with the reason.
+`start_preview.py --follow` selects this, and `--session KEY` pins one chat instead; both
+work at any time through route.json next to the inbox. The chat is stored on the question
+before sending, so a retry after a timeout repeats the same message ID there and the
+Gateway does not run it twice.
 
 OpenCode server discovery (tools/opencode_api.py): OPENCODE_SERVER_URL plus
 OPENCODE_SERVER_USERNAME/OPENCODE_SERVER_PASSWORD from the environment, else the
@@ -74,7 +74,7 @@ def route_file(root: Path) -> Path:
 
 
 def route(root: Path) -> dict:
-    """What start_preview.py bound: {"session": key, "origin": portal origin}, each optional."""
+    """What start_preview.py stored: "session" (pinned key), "follow" (true) and "origin" (of a portal)."""
     try:
         value = json.loads(route_file(root).read_text())
     except FileNotFoundError:
@@ -85,13 +85,15 @@ def route(root: Path) -> dict:
 
 
 def current_target(root: Path) -> str:
-    """Where a question asked now goes: a bound chat selects OpenClaw, else the setting decides."""
-    return "openclaw" if route(root).get("session") else target_from_environment()
+    """Where a question asked now goes: --session and --follow select OpenClaw, else the setting decides."""
+    r = route(root)
+    return "openclaw" if r.get("session") or r.get("follow") else target_from_environment()
 
 
 def openclaw_client(root: Path) -> openclaw_api.Client:
     client = openclaw_api.Client()
-    client.session_key = route(root).get("session") or client.session_key
+    r = route(root)
+    client.session_key = r.get("session") or ("" if r.get("follow") else client.session_key)
     return client
 
 
@@ -181,12 +183,12 @@ def openclaw_text(q: dict) -> str:
 
 
 def deliver_openclaw(client: openclaw_api.Client, root: Path, q: dict, save) -> dict:
-    """Queue one question in this checkout's OpenClaw chat. Returns {session, message, created}."""
+    """Queue one question in this checkout's OpenClaw chat. Returns {session, title, message, created, moved}."""
     mid = message_id(root, q)
     pinned = q.get("openclaw")          # an earlier attempt whose outcome is unknown
     if not pinned:
-        s = openclaw_api.choose(client, root)
-        q["openclaw"] = {"key": s["key"], "sessionId": s["sessionId"]}
+        s = openclaw_api.choose(client, root, q.get("shown") or "")
+        q["openclaw"] = {"key": s["key"], "sessionId": s["sessionId"], "title": openclaw_api.title(s)}
         save()                          # before sending: a crash must not lose where it went
     to = q["openclaw"]
     try:
@@ -200,7 +202,8 @@ def deliver_openclaw(client: openclaw_api.Client, root: Path, q: dict, save) -> 
             raise openclaw_api.OpenClawError(f"{exc} An earlier attempt may have arrived in {to['key']}; "
                                              "check there, and ask again if it did not") from None
         raise
-    return {"session": to["key"], "message": mid, "created": False}
+    return {"session": to["key"], "title": to.get("title") or to["key"], "message": mid, "created": False,
+            "moved": bool(q.get("shown")) and q["shown"] != to["key"]}      # not the chat the box showed
 
 
 def deliver_pending(root: Path | None = None, client: opencode_api.Client | None = None,
@@ -274,7 +277,8 @@ def status_openclaw(root: Path) -> int:
     except openclaw_api.OpenClawError as exc:
         print(f"OpenClaw: no target ({exc})")
         return 1
-    print(f"OpenClaw\nlocation: {root}\ntarget session: {s['key']} ({openclaw_api.title(s)})")
+    print(f"OpenClaw, {'pinned' if openclaw_client(root).session_key else 'following the open or last used chat'}\n"
+          f"location: {root}\ntarget session: {s['key']} ({openclaw_api.title(s)})")
     return 0
 
 

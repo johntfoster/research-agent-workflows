@@ -251,6 +251,9 @@ PREVIEW_DESKTOP_ROUTE=direct PREVIEW_DESKTOP_HOST=<desktop> PREVIEW_EDITOR=<full
 Never write these values into a tracked file: they describe one person's machines.
 A running watcher keeps its route, so run `T/start_preview.py --stop` before
 changing it. `/__state` shows `"desktop": "direct"` in this route.
+`T/start_preview.py --save-settings` keeps the shell's `PREVIEW_*` values in
+`.agent-runtime/preview/settings.json` (private, untracked) for later starts here;
+a variable set in the shell wins, and one set to nothing is dropped on saving.
 
 - **Needs:** key-based ssh from the server to the desktop without a prompt; ssh
   from the desktop back to the server (a prompt appears in the new window); a
@@ -298,25 +301,28 @@ keeps the setting it started with: stop it and start it again to change it.
 **OpenClaw** (Gateway `chat.send` with queue mode `followup`, through the
 installed `openclaw` CLI, so a running turn is not interrupted):
 
-- **bound chat (use this):** an agent that opens the preview from an OpenClaw chat
-  binds it to that chat, whose key is in the agent's runtime context:
+- **following (the default for OpenClaw):** each new question goes to a chat that
+  works in exactly this checkout: the one open in a dashboard window now (in the
+  window used last, if several), else the one a person used last;
 
   ```
-  T/start_preview.py --session agent:<agent>:<rest>   # start or reuse, and bind
-  T/start_preview.py --session KEY --portal URL       # also accept the page in a portal
-  T/start_preview.py --unbind                         # forget both
+  T/start_preview.py --follow                 # start or reuse, and follow
+  T/start_preview.py --follow --portal URL    # also accept the page in a portal
+  T/start_preview.py --session KEY            # pin one chat instead
+  T/start_preview.py --unbind                 # forget chat and portal
   ```
 
-  The chat must exist, be open and have exactly this checkout as its workspace;
-  otherwise nothing changes. Repeat the command to rebind: a running preview uses
-  the new chat from the next question on, without a restart or rebuild. A bound
-  chat selects OpenClaw whatever `PREVIEW_QUESTION_TARGET` says. If the bound chat
-  is later archived or deleted, questions wait; no other chat is used;
-- with nothing bound, `PREVIEW_OPENCLAW_SESSION` names the chat, else the only open
-  chat of the agent in this checkout is used. Chats that another session started
-  count only when named; subagents, automation runs, archived sessions and other
-  checkouts never count. With none or several the question stays queued and the
-  error says why; no session is guessed or created;
+  These also work on a running preview, without a restart or rebuild. `--follow`
+  and `--session` select OpenClaw whatever `PREVIEW_QUESTION_TARGET` says and
+  replace each other; both keep the portal. `PREVIEW_QUESTION_TARGET=openclaw`
+  alone follows too, and `PREVIEW_OPENCLAW_SESSION` is a pin in the environment;
+- never used, even when open: subagents, automation runs, archived sessions and
+  other checkouts. A chat that an agent started counts only while it is open or
+  pinned. With no suitable chat, or a pinned one that no longer fits, the question
+  stays queued and the error says why;
+- the Ask box names the chat, and the question goes to that chat. If it can no
+  longer take the question, the choice is made again and the confirmation says so.
+  "Open" comes from the Gateway's presence list; without it, the last used counts;
 - `PREVIEW_OPENCLAW_AGENT` (default `react`) and `PREVIEW_OPENCLAW_CLI` (default
   `openclaw` on `PATH`) name the agent and program;
 - idempotent: the chat is stored on the question before sending, and a retry

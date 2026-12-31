@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand-in `openclaw` CLI: `gateway call sessions.list|chat.send --params JSON --json`.
+"""Stand-in `openclaw` CLI: `gateway call sessions.list|system-presence|chat.send --params JSON --json`.
 
 Follows OpenClaw 2026.12.25: closed parameter objects, JSON errors with exit 1, and one
 run per idempotencyKey. State is $OPENCLAW_STUB/state.json; `mode` there sets a failure.
@@ -30,13 +30,23 @@ def fail(code, message, retryable=False, reason=None, kind="gateway_request_erro
 def main():
     path = Path(os.environ["OPENCLAW_STUB"]) / "state.json"
     state = json.loads(path.read_text())
-    save = lambda: path.write_text(json.dumps(state))  # noqa: E731
+
+    def save():         # whole files only: presence is read while sessions.list runs
+        tmp = path.with_suffix(f".{os.getpid()}")
+        tmp.write_text(json.dumps(state))
+        tmp.replace(path)
+
     argv = sys.argv[1:]
     if (len(argv) != 8 or argv[:2] != ["gateway", "call"] or argv[3] != "--params"
             or argv[5:7] != ["--json", "--timeout"]):
         print("SECRET-TOKEN unexpected arguments", file=sys.stderr)
         sys.exit(2)
     method, p, mode = argv[2], json.loads(argv[4]), state.get("mode")
+    if method == "system-presence" and p == {}:       # not in `calls`: it runs beside sessions.list
+        if state.get("presence") == "down":
+            fail("UNAVAILABLE", "presence is not available", True)
+        print(json.dumps(state.get("presence", [])))
+        return
     state["calls"].append([method, p])
     save()
     if mode == "down":

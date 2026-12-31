@@ -109,12 +109,13 @@ class OpenClawTests(unittest.TestCase):
         with mock.patch.object(openclaw_api, "PROCESS_SECONDS", 1.5):
             first = self.deliver()[0]
         self.assertIn("in time", first["error"])
-        self.assertEqual(self.rows()[0]["openclaw"], {"key": "agent:react:chat", "sessionId": "id-chat"})
+        self.assertEqual(self.rows()[0]["openclaw"], {"key": "agent:react:chat", "sessionId": "id-chat",
+                                                       "title": "untitled chat"})
         listed = subprocess.run([sys.executable, str(TOOLS / "ask_inbox.py"), "--peek"], env=self.env,
                                 capture_output=True, text=True, check=True).stdout
         self.assertIn("may already have arrived in OpenClaw session agent:react:chat", listed)
-        # A second chat opened meanwhile must not attract the retry or make it ambiguous.
-        self.write(mode=None, sessions=[self.session("new"), self.session("chat")])
+        # A second chat opened meanwhile must not attract the retry, even on screen.
+        self.write(mode=None, presence=[self.window("new")], sessions=[self.session("new"), self.session("chat")])
         self.assertTrue(self.deliver()[0]["delivered"])
         one, two = self.sends()
         self.assertEqual(one, two)
@@ -191,19 +192,94 @@ class OpenClawTests(unittest.TestCase):
         self.write(sessions=[*unfit.values(), self.session("chat")])
         self.assertEqual(self.deliver()[0]["session"], "agent:react:chat")
 
-    def test_ambiguous_match_waits_for_an_explicit_key(self):
-        self.write(sessions=[self.session("one"), self.session("two")])
+    def window(self, *names, person="p1", at=1000, **extra) -> dict:
+        """A presence row of one dashboard window with these chats open."""
+        return {"clientId": "openclaw-control-ui", "mode": "webchat", "reason": "connect", "ip": "192.0.2.7",
+                "host": "SECRET-HOST", "user": {"id": person, "name": "SECRET-NAME"}, "connectionLastActivityAt": at,
+                "watchedSessions": [f"agent:react:{n}" for n in names], **extra}
+
+    def goes_to(self, name, **row) -> dict:
+        self.ask(f"n{len(self.sends())}", **row)
+        res = self.deliver()[-1]
+        self.assertEqual((res["delivered"], res.get("session")), (True, f"agent:react:{name}"), res)
+        return res
+
+    def person(self, name, used=0, who="p1", **extra) -> dict:
+        return self.session(name, lastInteractionAt=used, owner={"actor": {"id": who}}, **extra)
+
+    def test_each_question_follows_the_chat_open_now(self):
+        kid = self.person("dashboard:kid", 1, createdVia="spawn", spawnedBy="agent:react:x", spawnDepth=1)
+        self.write(sessions=[self.person("a", 100), self.person("b", 900), kid], presence=[self.window("a")])
+        self.goes_to("a")                                                   # one open, though b was used later
+        self.write(presence=[self.window("dashboard:kid")])
+        self.goes_to("dashboard:kid")                                       # opened by an agent, on screen now
+        self.write(presence=[self.window("a", "b")])
+        self.goes_to("b")                                                   # both in one window: used last
+        self.write(presence=[self.window("b", at=10), self.window("a", at=20)])
+        self.goes_to("a")                                                   # the window used last
+
+    def test_with_no_chat_open_the_one_a_person_used_last_is_chosen(self):
+        self.write(sessions=[self.person("a", 500, lastReadAt=510), self.person("b", 400),
+                             # another session wrote to this one; nobody has opened it since
+                             self.person("c", 900, lastReadAt=300),
+                             self.person("dashboard:kid", 999, createdVia="spawn", spawnDepth=1)])
+        ignored = [self.window("b", reason="disconnect"), self.window("b", clientId="node-host")]
+        for presence in ([], [self.window()], ignored, "down", {"rows": []}, [None, 3, {"clientId": 1}],
+                         [{**self.window("b"), "watchedSessions": "agent:react:b"}], [self.window("b", person="p2")]):
+            with self.subTest(presence=str(presence)[:60]):
+                self.write(presence=presence)
+                self.goes_to("a")
+
+    def test_slow_presence_does_not_hold_up_the_choice(self):
+        self.write(sessions=[self.person("a", 1)])
+        real = subprocess.run
+
+        def slow(argv, **kw):
+            if "system-presence" in argv:
+                self.assertLessEqual(kw["timeout"], openclaw_api.PRESENCE_SECONDS)
+                raise subprocess.TimeoutExpired(argv, kw["timeout"])
+            return real(argv, **kw)
+        with mock.patch.object(openclaw_api.subprocess, "run", slow):
+            self.goes_to("a")
+
+    def test_an_open_chat_that_does_not_fit_is_never_used(self):
+        bad = [self.person("away", 9, workspaceDir="/other"), self.person("gone", 9, archived=True),
+               self.person("subagent:s", 9, classification="subagent", spawnDepth=1),
+               self.person("cron:c", 9, classification="cron", createdVia="cron", isBackground=True)]
+        self.write(sessions=bad, presence=[self.window("away", "gone", "subagent:s", "cron:c", "unknown")])
         self.ask()
-        self.refused("2 OpenClaw chats", "agent:react:one", "agent:react:two", "--session KEY")
+        self.refused("no OpenClaw chat")
+        self.write(sessions=[*bad, self.person("a", 1)])
+        self.assertEqual(self.deliver()[0]["session"], "agent:react:a")
+
+    def test_the_chat_shown_in_the_box_gets_the_question(self):
+        self.write(sessions=[self.person("a", 1, displayName="Chat A"), self.person("b", 9)], presence=[self.window("b")])
+        res = self.goes_to("a", shown="agent:react:a")                      # b came to the front after the box opened
+        self.assertEqual((res["title"], res["moved"]), ("Chat A", False))
+        for why, a in {"archived": self.person("a", archived=True), "moved": self.person("a", workspaceDir="/other"),
+                       "deleted": self.person("x", workspaceDir="/other")}.items():
+            with self.subTest(why):
+                self.write(sessions=[a, self.person("b", 9)])
+                self.assertTrue(self.goes_to("b", shown="agent:react:a")["moved"])
+        self.goes_to("b", shown="agent:main:main")                          # the page cannot name any chat it likes
+
+    def test_target_shown_to_the_page_carries_no_other_chat_or_presence_data(self):
+        self.write(sessions=[self.person("a", 1, displayName="Chat A"), self.person("b", 9)], presence=[self.window("a")])
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(ask_router.describe_target(self.root),
+                             {"app": "OpenClaw", "session": "agent:react:a", "title": "Chat A"})
+
+    def test_explicit_key_setting_is_a_pin(self):
+        self.write(sessions=[self.person("one", 1), self.person("two", 2)], presence=[self.window("two")])
+        self.ask()
         self.refused("was not found", PREVIEW_OPENCLAW_SESSION="agent:react:typo")
-        res = self.deliver(PREVIEW_OPENCLAW_SESSION="agent:react:two")[0]
-        self.assertEqual((res["delivered"], res["session"]), (True, "agent:react:two"))
+        self.assertEqual(self.deliver(PREVIEW_OPENCLAW_SESSION="agent:react:one")[0]["session"], "agent:react:one")
 
     # --- binding with start_preview.py ---
     def bind(self, *args):
         """bind() alone, so no server is needed."""
         code = (f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import start_preview as s, types;"
-                "a = dict(session=None, portal=None, unbind=False); a.update(eval(sys.argv[1]));"
+                "a = dict(session=None, follow=False, portal=None, unbind=False); a.update(eval(sys.argv[1]));"
                 "s.bind(types.SimpleNamespace(**a))")
         return subprocess.run([sys.executable, "-c", code, repr(dict(args))], cwd=self.root,
                               env=self.env, capture_output=True, text=True)
@@ -231,6 +307,23 @@ class OpenClawTests(unittest.TestCase):
         self.assertEqual(self.bind(("unbind", True)).returncode, 0)
         with mock.patch.dict(os.environ, self.env, clear=True):
             self.assertEqual(ask_router.current_target(self.root), "opencode")
+
+    def test_follow_replaces_a_pin_and_keeps_the_portal(self):
+        self.write(sessions=[self.person("one", 1), self.person("two", 2)], presence=[self.window("two")])
+        self.env.pop("PREVIEW_QUESTION_TARGET")
+        self.env["PREVIEW_OPENCLAW_SESSION"] = "agent:react:one"            # an old pin in the environment
+        self.bind(("session", "agent:react:one"), ("portal", "https://desk.example.net:35551"))
+        self.goes_to("one")
+        self.assertEqual(self.bind(("follow", True)).returncode, 0)
+        self.assertEqual(ask_router.route(self.root), {"follow": True, "origin": "https://desk.example.net:35551"})
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(ask_router.current_target(self.root), "openclaw")
+        self.goes_to("two")
+        self.write(presence=[self.window("one")])
+        self.goes_to("one")
+        self.bind(("session", "agent:react:two"))
+        self.assertEqual(set(ask_router.route(self.root)), {"session", "origin"})
+        self.goes_to("two")
 
     def test_a_bad_binding_changes_nothing(self):
         self.write(sessions=[self.session("chat"), self.session("away", "/other"), self.session("gone", archived=True),
@@ -441,6 +534,53 @@ class ServerTests(unittest.TestCase):
         self.request(url, "/__ask", question, 403, **{**through, "Content-Type": "text/plain"})
         self.request(url, "/__ask", question, 403, Host="rebound.example", Origin="http://rebound.example")
         self.assertEqual(len(json.loads(state.read_text())["runs"]), sent)
+
+    def test_running_preview_switches_from_pinned_to_following(self):
+        _, url, state = self.serve()
+        self.ask(url)
+        root = Path(json.load(urllib.request.urlopen(url + "/__state"))["root"])
+        (root / ".agent-runtime/preview/url").write_text(url + "/\n")
+        data = json.loads(state.read_text())
+        data["sessions"].append({**data["sessions"][0], "key": "agent:react:other", "displayName": "Other"})
+        data["presence"] = [{"clientId": "openclaw-control-ui", "watchedSessions": ["agent:react:other"]}]
+        state.write_text(json.dumps(data))
+        start = lambda *a: subprocess.run([sys.executable, str(TOOLS / "start_preview.py"), *a], cwd=root,  # noqa: E731
+                                          capture_output=True, text=True,
+                                          env=clean_env(OPENCLAW_STUB=str(state.parent), PREPRINT_SITE_ROOT=str(root)))
+        self.assertEqual(start("--session", "agent:react:chat").returncode, 0)
+        self.assertEqual(self.request(url, "/__target")["session"], "agent:react:chat")
+        self.assertEqual(start("--follow").returncode, 0)
+        self.assertEqual(self.request(url, "/__target"), {"app": "OpenClaw", "session": "agent:react:other", "title": "Other"})
+        body = {"text": "x", "question": "Why?"}
+        self.assertEqual(self.request(url, "/__ask", {**body, "session": "agent:react:chat"})["delivery"]["title"],
+                         "untitled chat")
+        for bad in ("agent:react:nope", 7, ["x"], None):
+            self.assertEqual(self.request(url, "/__ask", {**body, "session": bad})["delivery"]["session"], "agent:react:other")
+
+    def test_saved_settings_survive_a_restart_and_the_shell_wins(self):
+        fixture = base.PreprintSiteTests(methodName="setUp")
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        root = Path(fixture.root).resolve()
+
+        def start(*args, **env):
+            return subprocess.run([sys.executable, str(TOOLS / "start_preview.py"), *args], cwd=root, text=True,
+                                  env=clean_env(PREPRINT_SITE_ROOT=str(root), **env), capture_output=True)
+        run = ("--", "--port", str(free_port()))
+        self.addCleanup(start, "--stop")
+        first = start("--save-settings", *run, PREVIEW_DESKTOP_ROUTE="direct", PREVIEW_DESKTOP_HOST="desk.invalid")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        saved = root / ".agent-runtime/preview/settings.json"
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("desk.invalid", first.stderr)
+        state = lambda: json.load(urllib.request.urlopen((root / ".agent-runtime/preview/url").read_text().strip() + "__state"))  # noqa: E731
+        for env, desktop in (({}, "direct"), ({"PREVIEW_DESKTOP_ROUTE": "plugin"}, None)):
+            self.assertEqual(start("--stop").returncode, 0)
+            self.assertEqual(start(*run, **env).returncode, 0)
+            self.assertEqual(state().get("desktop"), desktop)
+        saved.write_text("[broken")
+        self.assertEqual(start("--stop").returncode, 0)                     # still possible
+        self.assertIn("settings.json", start(*run).stderr)
 
     def test_default_never_calls_openclaw(self):
         _, url, state = self.serve()
