@@ -10,8 +10,12 @@ from pathlib import Path
 import sys
 import time
 
-SEND = {"sessionKey", "sessionId", "expectedSessionId", "message", "idempotencyKey", "queueMode",
-        "suppressCommandInterpretation"}
+SEND = {"sessionKey", "sessionId", "expectedSessionId", "message", "idempotencyKey", "queueMode"}
+# Valid in chat.send, but refused without operator.admin, with the Gateway's own wording.
+ADMIN = {"suppressCommandInterpretation": "system provenance", "systemInputProvenance": "system provenance",
+         "systemProvenanceReceipt": "system provenance", "originatingChannel": "originating route",
+         "originatingTo": "originating route", "originatingAccountId": "originating route",
+         "originatingThreadId": "originating route"}
 LIST = {"agentId", "archived", "limit", "offset"}
 
 
@@ -46,7 +50,10 @@ def main():
         part = rows[p["offset"]:p["offset"] + min(p["limit"], state.get("page", 1000))]
         more = p["offset"] + len(part) < len(rows)
         print(json.dumps({"sessions": part, "hasMore": more}))
-    elif method == "chat.send" and set(p) == SEND:
+    elif method == "chat.send" and set(p) - set(ADMIN) == SEND:
+        for field in ADMIN:
+            if p.get(field) or mode == "refuse-admin":
+                fail("INVALID_REQUEST", f"{ADMIN[field]} fields require admin scope")
         row = next((s for s in state["sessions"] if s["key"] == p["sessionKey"]), None)
         if not row or row["sessionId"] != p["expectedSessionId"]:
             fail("INVALID_REQUEST", "The destination session changed.", reason="session-incarnation-changed")

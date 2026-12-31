@@ -325,6 +325,8 @@ installed `openclaw` CLI, so a running turn is not interrupted):
   and never admin. OpenClaw refuses messages from a subagent's shell, so a preview
   that a subagent started cannot deliver: start it from a terminal or main chat.
   A question from another web page is refused.
+- text: OpenClaw would act on `/model` or `$skill` inside a message, so the router
+  puts one space after such a slash or dollar: `/ model`, `$ x$` (the same TeX).
 
 The Ask box shows the app and the chat's title, or why the question would wait.
 

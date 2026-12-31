@@ -176,8 +176,8 @@ def deliver(client: opencode_api.Client, root: Path, q: dict) -> dict:
 
 
 def openclaw_text(q: dict) -> str:
-    """The message without control characters, which the Gateway may refuse or rewrite."""
-    return "".join(c for c in message_text(q) if c in "\n\t" or (ord(c) >= 32 and ord(c) != 127))
+    """The message with commands and skill references in the passage or question made inert."""
+    return openclaw_api.plain_text(message_text(q))
 
 
 def deliver_openclaw(client: openclaw_api.Client, root: Path, q: dict, save) -> dict:

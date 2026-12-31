@@ -325,9 +325,9 @@
     font: "0.85rem/1.35 system-ui, sans-serif", zIndex: "10000", boxShadow: "0 2px 8px rgba(0,0,0,.3)" });
   document.body.appendChild(toast);
   let toastTimer = null;
-  function showToast(text) {
+  function showToast(text, ms = 5000) {
     toast.textContent = text; toast.hidden = false;
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 5000);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, ms);
   }
 
   async function copy(text) {
@@ -363,7 +363,7 @@
         const copied = await copy(q.prompt);
         closePanel();
         showToast(`Question #${q.id}${loc} saved, not delivered to ${app} (${(q.delivery && q.delivery.error) || "unknown"}). `
-          + `It is retried with the next question${copied ? "; prompt copied to the clipboard" : ""}.`);
+          + `It is retried with the next question${copied ? "; prompt copied to the clipboard" : ""}.`, 20000);
       }
     } catch (e) {
       note.textContent = "could not reach the preview server: " + e.message;

@@ -106,15 +106,30 @@ class Client:
         """Queue `message` as its own turn after any running one.
 
         The Gateway runs one idempotencyKey once, so repeating this call is safe. The session
-        ID keeps a retry out of a conversation that was reset under the same key. Commands
-        such as /status or /model inside the text stay text."""
+        ID keeps a retry out of a conversation that was reset under the same key. Command
+        text in `message` is live for this sender: pass untrusted text through plain_text().
+        (The field that switches commands off needs operator.admin, which is never asked for.)"""
         if self.subagent:                   # the CLI refuses this too; say what to do about it
             raise OpenClawError("the preview was started by an OpenClaw subagent, which may not message other "
                                 "sessions; start it from your own terminal or main chat", refused=True)
         return self.call("chat.send", {
             "sessionKey": key, "sessionId": session_id, "expectedSessionId": session_id,
-            "message": message, "idempotencyKey": message_id, "queueMode": "followup",
-            "suppressCommandInterpretation": True})
+            "message": message, "idempotencyKey": message_id, "queueMode": "followup"})
+
+
+# OpenClaw acts on /name after white space or at the start (/model, /status, model aliases),
+# and on $name with a lowercase letter unless a backslash escapes it (skills).
+COMMAND = re.compile(r"(?<![^\s\ufeff])/(?=[^\s/])")
+SKILL = re.compile(r"(?<!\\)((?:\\\\)*\$)(?=[-A-Za-z0-9_:]*[a-z])")
+
+
+def plain_text(text: str) -> str:
+    """`text` with nothing the Gateway would act on: one space after such a slash or dollar.
+
+    "/model x" becomes "/ model x" and "$x$" becomes "$ x$", which is the same TeX. Control
+    characters, which the Gateway refuses or drops, are removed first."""
+    text = "".join(c for c in text if c in "\n\t" or (ord(c) >= 32 and ord(c) != 127))
+    return SKILL.sub(r"\1 ", COMMAND.sub("/ ", text))
 
 
 def title(s: dict) -> str:

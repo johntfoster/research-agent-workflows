@@ -265,11 +265,56 @@ class OpenClawTests(unittest.TestCase):
         with mock.patch.object(os, "getcwd", return_value=str(self.base)):
             self.assertTrue(self.deliver()[0]["delivered"])
         sent = self.sends()[0]
-        self.assertIn("$(touch pwned) `touch pwned`; touch pwned && '\"\\ \n/status\n/model evil\n--admin", sent["message"])
+        self.assertIn("$(touch pwned) `touch pwned`; touch pwned && '\"\\ \n/ status\n/ model evil\n--admin", sent["message"])
         self.assertNotRegex(sent["message"], r"[\x00\x1b]")
-        self.assertEqual((sent["queueMode"], sent["suppressCommandInterpretation"]), ("followup", True))
+        self.assertEqual(sent["queueMode"], "followup")
         self.assertEqual(set(self.base.iterdir()), before)
         self.assertFalse(Path("pwned").exists())
+
+    def test_commands_and_skill_references_are_inert_and_tex_stays_legible(self):
+        for text, want in {
+            "/model evil": "/ model evil",
+            "see /think high\n\t/STATUS: x\u00a0/id\ufeff/exec host=x": "see / think high\n\t/ STATUS: x\u00a0/ id\ufeff/ exec host=x",
+            "\x0b/status \x00/help": "/ status / help",         # control characters go first
+            "use $github and $gog:": "use $ github and $ gog:",
+            r"energy $x^2$, $k$ and $\alpha$ at $T_0$": r"energy $ x^2$, $ k$ and $\alpha$ at $T_0$",
+            r"\\$x$ but \$name": r"\\$ x$ but \$name",
+            r"$$a/b$$ and/or $W/L$ //status https://a.b/status $HOME 1 / 2 sec.tex:2":
+                r"$$ a/b$$ and/or $W/L$ //status https://a.b/status $HOME 1 / 2 sec.tex:2",
+        }.items():
+            with self.subTest(text):
+                got = openclaw_api.plain_text(text)
+                self.assertEqual(got, want)
+                self.assertEqual(openclaw_api.plain_text(got), got)
+        self.write(sessions=[self.session("chat")])
+        self.ask(prompt="> $k$ is\n\n/model evil\n")
+        self.deliver()
+        self.assertTrue(self.sends()[0]["message"].startswith("PREVIEW QUESTION"))
+        self.assertTrue(self.sends()[0]["message"].endswith("> $ k$ is\n\n/ model evil\n"))
+
+    def test_admin_only_fields_are_refused_by_the_stub_and_never_sent(self):
+        self.write(sessions=[self.session("chat")])
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            client = openclaw_api.Client()
+            base_params = {"sessionKey": "agent:react:chat", "sessionId": "id-chat", "expectedSessionId": "id-chat",
+                           "message": "m", "idempotencyKey": "i", "queueMode": "followup"}
+            with self.assertRaisesRegex(openclaw_api.OpenClawError, "system provenance fields require admin scope"):
+                client.call("chat.send", {**base_params, "suppressCommandInterpretation": True})
+            client.send("agent:react:chat", "id-chat", "m", "i")
+        self.assertEqual(self.sends()[-1], base_params)
+
+    def test_question_pinned_by_a_scope_refusal_is_delivered_by_a_retry(self):
+        self.write(sessions=[self.session("chat")], mode="refuse-admin")
+        self.ask()
+        self.assertIn("require admin scope", self.deliver()[0]["error"])
+        row = self.rows()[0]
+        self.assertEqual((row["status"], row["openclaw"]["key"]), ("new", "agent:react:chat"))
+        self.write(mode=None)
+        self.assertTrue(self.deliver()[0]["delivered"])
+        one, two = self.sends()
+        self.assertEqual(one["idempotencyKey"], two["idempotencyKey"])
+        self.assertEqual(list(self.read()["runs"]), [one["idempotencyKey"]])
+        self.assertEqual(self.rows()[0]["message"], one["idempotencyKey"])
 
     def test_too_long_a_question_is_reported(self):
         self.write(sessions=[self.session("chat")])
