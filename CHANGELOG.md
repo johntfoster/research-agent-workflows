@@ -1,3 +1,20 @@
+# v0.21.0 — Preview questions, dictation and Ctrl-click without OpenCode
+
+- Questions: `start_preview.py --session KEY` sends the preview's Ask questions
+  to that OpenClaw chat; the Ask box names the target. The router refuses, and
+  keeps the question, when it cannot tell which chat is right. OpenCode stays
+  the default when no OpenClaw chat is set.
+- Commands and skill references inside a question or passage are made inert
+  (one space after the slash or dollar). No administrator access is requested.
+- `start_preview.py --portal URL` accepts the page through an OpenClaw portal;
+  requests from other origins are refused.
+- `PREVIEW_DESKTOP_ROUTE=direct` with `PREVIEW_DESKTOP_HOST` runs Hex dictation
+  and opens the Ctrl-click editor on the desktop over SSH, without the OpenCode
+  desktop plugins. The plugin route stays the default.
+- An undelivered question's message stays on the page for 20 seconds.
+- Core CI installs poppler-utils: the figure audit test calls `pdfinfo`, and
+  failed on the runner without it for v0.20.0 and v0.20.1.
+
 # v0.20.1 — Boxed equations and Greek titles in the HTML preprint
 
 - `render_manuscript.py`: `empheq` displays (boxed equations, side
