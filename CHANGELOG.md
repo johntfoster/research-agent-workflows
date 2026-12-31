@@ -1,3 +1,13 @@
+# v0.21.1 — Preview questions follow the open OpenClaw chat
+
+- `start_preview.py --follow` sends each question to the chat of this checkout
+  that is open in the dashboard, else to the one used last. `--session KEY`
+  still fixes one chat.
+- The Ask box names the target before sending. The server checks that chat again
+  and the confirmation names the chat used.
+- `start_preview.py --save-settings` keeps the `PREVIEW_*` settings in a private
+  untracked file, so a later start needs no environment variables.
+
 # v0.21.0 — Preview questions, dictation and Ctrl-click without OpenCode
 
 - Questions: `start_preview.py --session KEY` sends the preview's Ask questions
