@@ -166,8 +166,7 @@ def check_manuscript(labels: dict[str, str]) -> None:
                    f"set line for line; capture identical ({check.get('lines')} lines)")
     # Citations: every bibliography link sits in a .cite group, every DOI is a doi link.
     bib_links = len(re.findall(r'href="#X', body))
-    in_cite = sum(len(re.findall(r'href="#X', g))
-                  for g in re.findall(r'<span class="cite">.*?</span>', body, re.S))
+    in_cite = links_in_cite(body)
     if bib_links and in_cite < bib_links:
         report("FAIL", "citation popups", f"{bib_links - in_cite} of {bib_links} citation links "
                "outside <span class=\"cite\">")
@@ -237,6 +236,25 @@ def check_derivations(labels: dict[str, str]) -> None:
     if unlisted:
         report("FAIL", "SymPy notes", f"{len(unlisted)} SymPy scripts not listed (list them, or add them to "
                "\"excluded\" with a reason): " + ", ".join(unlisted[:6]) + (" ..." if len(unlisted) > 6 else ""))
+
+
+def links_in_cite(body: str) -> int:
+    """Count bibliography links inside ``.cite`` groups, whose spans may be nested.
+
+    A citation in italics has font spans inside its group, so the group does not
+    end at the first ``</span>``.
+    """
+    count, stack = 0, []
+    for tag in re.finditer(r'<span\b[^>]*>|</span>|href="#X', body):
+        text = tag.group(0)
+        if text == "</span>":
+            if stack:
+                stack.pop()
+        elif text.startswith("<span"):
+            stack.append(bool(stack and stack[-1]) or 'class="cite"' in text)
+        elif stack and stack[-1]:
+            count += 1
+    return count
 
 
 def check_examples(labels: dict[str, str]) -> None:

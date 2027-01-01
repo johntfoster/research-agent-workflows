@@ -1,3 +1,9 @@
+# v0.21.3 — Audit: citations in italics
+
+- `audit_site.py` counts a citation in italics as part of its popup group. Its
+  nested font spans ended the group early, which reported a correct citation as
+  outside it.
+
 # v0.21.2 — Preview questions: sent once, and from a worktree
 
 - The Ask box closes at the first Enter and sends in the background, so a second

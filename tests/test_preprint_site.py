@@ -506,6 +506,19 @@ print(json.dumps({"sections": r.active_sections(main), "macros": r.MACROS,
         self.assertIn('STALE    figures/plot.pgf', res.stdout)
         self.assertIn('1 nonconforming figure(s)', res.stdout)
 
+    def test_audit_site_counts_citations_in_italics(self):
+        """A citation in italics has nested spans in its group; one outside a group still fails."""
+        nested = ('<p><span class="it">Walls</span><span class="cite"><span class="it">[</span>'
+                  '<a href="#Xkey"><span class="it">1</span></a><span class="it">]</span></span></p>\n')
+        body = self.root / 'site' / 'manuscript' / 'body.html'
+        for extra, bad in ((nested, False), (nested + '<p><a href="#Xkey">1</a></p>\n', True)):
+            body.write_text(BODY + extra)
+            out = subprocess.run([sys.executable, str(TOOLS / 'audit_site.py')], cwd=self.root,
+                                 capture_output=True, text=True,
+                                 env={**os.environ, 'PREPRINT_SITE_ROOT': str(self.root)}).stdout
+            line = next(x for x in out.splitlines() if 'citation popups' in x)
+            self.assertEqual(line.startswith('FAIL'), bad, line)
+
     def test_audit_site_reports_missing_features(self):
         r = self.root
         (r / 'build').mkdir()
