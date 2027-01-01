@@ -1,3 +1,12 @@
+# v0.21.2 — Preview questions: sent once, and from a worktree
+
+- The Ask box closes at the first Enter and sends in the background, so a second
+  Enter no longer sends a copy. If sending fails, the text comes back.
+- `start_preview.py` started from an OpenClaw chat sends questions to OpenClaw
+  without `--follow`, unless `PREVIEW_QUESTION_TARGET` is set or a chat is pinned.
+- The preview of a linked git worktree also uses the chats of the repository's
+  main checkout. The message names the worktree that holds the files.
+
 # v0.21.1 — Preview questions follow the open OpenClaw chat
 
 - `start_preview.py --follow` sends each question to the chat of this checkout
