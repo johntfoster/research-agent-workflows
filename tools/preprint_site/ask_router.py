@@ -179,7 +179,12 @@ def deliver(client: opencode_api.Client, root: Path, q: dict) -> dict:
 
 def openclaw_text(q: dict) -> str:
     """The message with commands and skill references in the passage or question made inert."""
-    return openclaw_api.plain_text(message_text(q))
+    text = message_text(q)
+    checkout = (q.get("openclaw") or {}).get("checkout")
+    if checkout:
+        text = text.rstrip("\n") + ("\n\nThis preview shows another checkout of the repository than this chat's "
+                                   f"workspace. The files named above are in `{checkout}`; read and edit them there.\n")
+    return openclaw_api.plain_text(text)
 
 
 def deliver_openclaw(client: openclaw_api.Client, root: Path, q: dict, save) -> dict:
@@ -189,6 +194,8 @@ def deliver_openclaw(client: openclaw_api.Client, root: Path, q: dict, save) -> 
     if not pinned:
         s = openclaw_api.choose(client, root, q.get("shown") or "")
         q["openclaw"] = {"key": s["key"], "sessionId": s["sessionId"], "title": openclaw_api.title(s)}
+        if Path(s["workspaceDir"]).resolve() != root:
+            q["openclaw"]["checkout"] = str(root)       # the chat must be told where the files are
         save()                          # before sending: a crash must not lose where it went
     to = q["openclaw"]
     try:

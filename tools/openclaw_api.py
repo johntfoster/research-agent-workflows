@@ -159,6 +159,23 @@ def title(s: dict) -> str:
     return str(s.get("displayName") or s.get("label") or "untitled chat")
 
 
+def checkouts(root: Path) -> list[Path]:
+    """This checkout and, if it is a linked git worktree, the repository's main one.
+
+    A revision is previewed from a worktree of its own, while the chat about the paper works in the main
+    checkout. The reverse does not hold: the main checkout's questions never go to a worktree's chat."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--show-toplevel",
+                              "--git-common-dir"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return [root]
+    top, _, common = out.stdout.strip().partition("\n")
+    if out.returncode or Path(top).resolve() != root or Path(common).name != ".git":
+        return [root]
+    main = Path(common).resolve().parent
+    return [root] if main == root else [root, main]
+
+
 def unsuitable(s: dict, agent: str, root: Path, named: bool = False) -> str:
     """Why this session may not receive the checkout's questions; empty if it may.
 
@@ -179,7 +196,7 @@ def unsuitable(s: dict, agent: str, root: Path, named: bool = False) -> str:
     where = s.get("workspaceDir")
     if not where:
         return "it is not tied to a checkout"
-    if Path(where).resolve() != root:
+    if Path(where).resolve() != root and Path(where).resolve() not in checkouts(root):
         return f"it works in another checkout ({where})"
     if not s.get("sessionId"):
         return "it has no conversation yet"
@@ -216,7 +233,8 @@ def shown_now(s: dict, opened: dict) -> float | None:
 
 
 def choose(client: Client, root: Path, shown: str = "") -> dict:
-    """The chat for a question asked now, always one that works in this checkout.
+    """The chat for a question asked now, one that works in this checkout or, for a linked
+    worktree, in the repository's main one.
 
     `shown`, the chat the Ask box named, if it still fits; else the pinned one, which must
     fit; else the chat open in a dashboard window, the most recently used window first; else
@@ -247,4 +265,4 @@ def choose(client: Client, root: Path, shown: str = "") -> dict:
     if not fits:
         raise OpenClawError(f"no OpenClaw chat of agent {client.agent} works in {root}; "
                             "open one in this checkout, then ask again")
-    return max(fits, key=lambda s: (used(s), s["key"]))
+    return max(fits, key=lambda s: (Path(s["workspaceDir"]).resolve() == root, used(s), s["key"]))

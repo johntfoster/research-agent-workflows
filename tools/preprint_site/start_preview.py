@@ -199,6 +199,10 @@ def main() -> int:
     args = ap.parse_args(argv)
     if not (args.stop or args.status):
         load_settings()
+    if (os.environ.get("OPENCLAW_SHELL") and not os.environ.get("PREVIEW_QUESTION_TARGET")
+            and not (args.stop or args.status or args.session or args.unbind) and not running()):
+        # Started from an OpenClaw chat: questions belong there, not in an OpenCode session.
+        args.follow = args.follow or not ask_router.route(ROOT).get("session")
     changes = args.session or args.follow or args.portal or args.unbind
     if (changes or args.save_settings) and (args.stop or args.status):
         ap.error("--stop and --status cannot be combined with options that change something")

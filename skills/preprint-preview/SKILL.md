@@ -301,8 +301,12 @@ keeps the setting it started with: stop it and start it again to change it.
 **OpenClaw** (Gateway `chat.send` with queue mode `followup`, through the
 installed `openclaw` CLI, so a running turn is not interrupted):
 
+- **started from an OpenClaw chat:** `start_preview.py` follows by itself (as with
+  `--follow`) unless `PREVIEW_QUESTION_TARGET` is set or a chat is pinned. In a portal
+  still pass `--portal URL`, or the page's questions are refused. Before telling the
+  user that the preview is ready, check that `<address>/__target` names an OpenClaw chat;
 - **following (the default for OpenClaw):** each new question goes to a chat that
-  works in exactly this checkout: the one open in a dashboard window now (in the
+  works in this checkout: the one open in a dashboard window now (in the
   window used last, if several), else the one a person used last;
 
   ```
@@ -316,6 +320,10 @@ installed `openclaw` CLI, so a running turn is not interrupted):
   and `--session` select OpenClaw whatever `PREVIEW_QUESTION_TARGET` says and
   replace each other; both keep the portal. `PREVIEW_QUESTION_TARGET=openclaw`
   alone follows too, and `PREVIEW_OPENCLAW_SESSION` is a pin in the environment;
+- **a revision in its own git worktree:** its preview also accepts the chats of the
+  repository's main checkout, so questions about a draft reach the chat where it is
+  discussed. The message then names the worktree: read and edit the files there. The
+  main checkout's questions never go to a worktree's chat;
 - never used, even when open: subagents, automation runs, archived sessions and
   other checkouts. A chat that an agent started counts only while it is open or
   pinned. With no suitable chat, or a pinned one that no longer fits, the question

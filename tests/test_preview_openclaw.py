@@ -325,6 +325,29 @@ class OpenClawTests(unittest.TestCase):
         self.assertEqual(set(ask_router.route(self.root)), {"session", "origin"})
         self.goes_to("two")
 
+    def test_a_worktree_uses_the_chat_of_the_main_checkout(self):
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,  # noqa: E731
+                                        capture_output=True)
+        main, tree = self.root, self.base / "review"
+        git("init", "-q", str(main))
+        git("-C", str(main), "commit", "-q", "--allow-empty", "-m", "x")
+        git("-C", str(main), "worktree", "add", "-q", str(tree), "-b", "review")
+        self.assertEqual(openclaw_api.checkouts(tree), [tree, main])
+        self.assertEqual(openclaw_api.checkouts(main), [main])
+        self.write(sessions=[self.session("main"), self.session("away", "/other")])
+        self.root = tree
+        self.ask()
+        self.assertEqual(self.deliver()[0]["session"], "agent:react:main")
+        self.assertIn(str(tree), self.sends()[0]["message"])            # the chat is told where the files are
+        self.write(sessions=[self.session("main", main, lastInteractionAt=9, lastReadAt=9), self.session("tree")])
+        self.ask("q2")
+        self.assertEqual(self.deliver()[-1]["session"], "agent:react:tree")   # its own chat comes first
+        self.assertNotIn("another checkout", self.sends()[1]["message"])
+        self.root = main                                                # never the other way round
+        self.write(sessions=[self.session("tree", tree)], calls=[])
+        self.ask()
+        self.refused("works in")
+
     def test_a_bad_binding_changes_nothing(self):
         self.write(sessions=[self.session("chat"), self.session("away", "/other"), self.session("gone", archived=True),
                              self.session("subagent:s", classification="subagent")])
@@ -581,6 +604,28 @@ class ServerTests(unittest.TestCase):
         saved.write_text("[broken")
         self.assertEqual(start("--stop").returncode, 0)                     # still possible
         self.assertIn("settings.json", start(*run).stderr)
+
+    def test_a_preview_started_in_openclaw_asks_openclaw(self):
+        fixture = base.PreprintSiteTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        root = Path(fixture.root).resolve()
+
+        def start(*args, **env):
+            return subprocess.run([sys.executable, str(TOOLS / "start_preview.py"), *args], cwd=root, text=True,
+                                  env=clean_env(PREPRINT_SITE_ROOT=str(root), **env), capture_output=True)
+        self.addCleanup(start, "--stop")
+        run = ("--", "--port", str(free_port()))
+        self.assertEqual(start(*run, OPENCLAW_SHELL="1", PREVIEW_QUESTION_TARGET="opencode").returncode, 0)
+        self.assertEqual(ask_router.route(root), {})                    # an explicit setting wins
+        start("--stop")
+        self.assertEqual(start(*run).returncode, 0)
+        self.assertEqual(ask_router.route(root), {})                    # outside OpenClaw nothing changes
+        self.assertEqual(start(*run, OPENCLAW_SHELL="1").returncode, 0)
+        self.assertEqual(ask_router.route(root), {})                    # nor for a running preview
+        start("--stop", OPENCLAW_SHELL="1")
+        self.assertEqual(start(*run, OPENCLAW_SHELL="1").returncode, 0)
+        self.assertTrue(ask_router.route(root)["follow"])
 
     def test_default_never_calls_openclaw(self):
         _, url, state = self.serve()
